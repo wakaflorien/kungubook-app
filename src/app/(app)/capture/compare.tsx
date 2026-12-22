@@ -171,7 +171,7 @@ export default function Compare() {
         <Card variant="flush">
           <ListRow
             title="Merge"
-            subtitle="Keeps the saved one and fills in what it's missing."
+            subtitle="Fills in what the saved one is missing."
             tile={{ icon: 'merge', tone: 'brand' }}
           />
           {certain ? null : (

@@ -28,9 +28,11 @@ export function messageCapture({ text, parsed }: ReadMessage, accountCurrency: s
   };
 }
 
-/** "ALINE UMUTONI" → "Aline Umutoni". Short words stay as they are ("MTN", "BK", "LTD"), and so do mixed-case names. */
+/** "ALINE UMUTONI" → "Aline Umutoni". Short words stay as they are ("MTN", "BK", "LTD"), and so do mixed-case names. "NETFLIX.COM" → "Netflix.com". */
 export function tidyName(name: string | undefined): string {
   if (!name) return '';
   if (name !== name.toUpperCase()) return name;
-  return name.replace(/\p{L}{4,}/gu, (w) => w.charAt(0) + w.slice(1).toLowerCase());
+  return name
+    .replace(/\p{L}{4,}/gu, (w) => w.charAt(0) + w.slice(1).toLowerCase())
+    .replace(/\.[A-Z]{2,}\b/g, (ending) => ending.toLowerCase());
 }

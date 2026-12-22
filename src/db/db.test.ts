@@ -483,6 +483,7 @@ describe('pasting a message', () => {
     expect(tidyName('ALINE UMUTONI')).toBe('Aline Umutoni');
     expect(tidyName('MTN RWANDA LTD')).toBe('MTN Rwanda LTD');
     expect(tidyName('Simba Supermarket')).toBe('Simba Supermarket');
+    expect(tidyName('NETFLIX.COM')).toBe('Netflix.com');
     expect(tidyName(undefined)).toBe('');
   });
 });
