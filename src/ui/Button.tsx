@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme, type ColorName } from '../theme';
 import { Icon } from './Icon';
@@ -13,6 +14,8 @@ export interface ButtonProps {
   /** `sm` is 44px high; default is 48px. */
   size?: 'md' | 'sm';
   icon?: string;
+  /** Shown instead of `icon`, for a brand logo that keeps its own colours. */
+  leading?: ReactNode;
   block?: boolean;
   disabled?: boolean;
   loading?: boolean;
@@ -26,6 +29,7 @@ export function Button({
   variant = 'primary',
   size = 'md',
   icon,
+  leading,
   block,
   disabled,
   loading,
@@ -75,7 +79,7 @@ export function Button({
         <ActivityIndicator color={t.colors[fg]} />
       ) : (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space.s2 }}>
-          {icon ? <Icon name={icon} size={20} color={fg} /> : null}
+          {leading ?? (icon ? <Icon name={icon} size={20} color={fg} /> : null)}
           <Text
             variant="row"
             color={fg}

@@ -6,7 +6,7 @@ export const MINUS = '−';
 export type MoneyDirection = 'in' | 'out';
 
 export interface FormatMoneyOptions {
-  /** `RWF 1.63M`, `RWF 821K`. Only on summary cards. */
+  /** `RWF 1.63M`, `RWF 821K`, `RWF 1.5K` (one decimal below 100K). Only on summary cards. */
   compact?: boolean;
   /**
    * How to show the sign:
@@ -30,7 +30,8 @@ function compactMajor(major: number): string {
   if (major >= 1_000_000_000) return `${trimZeros((major / 1_000_000_000).toFixed(2))}B`;
   if (major >= 1_000_000) return `${trimZeros((major / 1_000_000).toFixed(2))}M`;
   if (major >= 1_000) {
-    const k = Math.round(major / 1_000);
+    // Below 100K a whole number hides too much: 1,500 would read as 2K.
+    const k = Number((major / 1_000).toFixed(major < 100_000 ? 1 : 0));
     return k >= 1_000 ? `${trimZeros((major / 1_000_000).toFixed(2))}M` : `${k}K`;
   }
   return groupThousands(String(Math.round(major)));

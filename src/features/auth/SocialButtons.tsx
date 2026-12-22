@@ -12,6 +12,7 @@ import {
 } from '../../platform/social-sign-in';
 import { useTheme } from '../../theme';
 import { Button, Text } from '../../ui';
+import { GoogleLogo } from './GoogleLogo';
 
 export interface SocialButtonsProps {
   onSession: (session: Session) => void;
@@ -63,7 +64,7 @@ export function SocialButtons({ onSession, onError, disabled }: SocialButtonsPro
       ) : null}
       <Button
         label="Continue with Google"
-        icon="mail"
+        leading={<GoogleLogo />}
         variant="secondary"
         block
         loading={busy === 'google'}

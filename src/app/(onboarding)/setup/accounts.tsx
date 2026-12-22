@@ -101,7 +101,6 @@ export default function Accounts() {
           name: r.key === 'bank' ? 'Bank of Kigali' : r.name,
           currency,
           opening_balance: amount,
-          opening_date: new Date().toISOString().slice(0, 10),
           include_in_total: true,
         });
       }

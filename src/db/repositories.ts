@@ -1,5 +1,13 @@
 import type { Account, components, Transaction } from '../api';
-import { effectOfChange, splitProblem, startOfDay, totals, type BalanceEffect, type Totals } from '../lib/ledger';
+import {
+  dayKey,
+  effectOfChange,
+  splitProblem,
+  startOfDay,
+  totals,
+  type BalanceEffect,
+  type Totals,
+} from '../lib/ledger';
 import { newId } from '../lib/id';
 import type { SqlValue } from './driver';
 import type { LocalStore, StoredRow } from './store';
@@ -137,7 +145,8 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         include_in_total: true,
         archived: false,
         sort_order: existing.length,
-        opening_date: now.slice(0, 10),
+        // Today where the user is, not in UTC: just after midnight in Kigali it's still yesterday in UTC.
+        opening_date: dayKey(now, tz()),
         ...input,
         id,
         name: input.name.trim(),
