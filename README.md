@@ -106,7 +106,7 @@ The generated files (`src/api/openapi.yaml`, `src/api/schema.d.ts` and `src/them
 | `staging`        | `https://staging-api.kungubook.app/v1`                 | preview     |
 | `production`     | `https://api.kungubook.app/v1`                         | production  |
 
-`EXPO_PUBLIC_API_URL` overrides the URL. For example, set it to your Mac's LAN IP so a physical phone can reach `pnpm mock`:
+In development a `localhost` mock URL is rewritten to the computer running Metro (the address Expo Go loads the app from), so a physical phone on the same Wi-Fi reaches `pnpm mock` with no setup. `EXPO_PUBLIC_API_URL` overrides the URL, for example:
 
 ```bash
 EXPO_PUBLIC_API_URL=http://192.168.1.10:4010 pnpm start
@@ -177,6 +177,6 @@ These need your accounts or a real device, so they weren't done here:
 
 ## Troubleshooting
 
-- **"Couldn't load your balances"**: the mock isn't running, or the phone can't reach it. Start it with `pnpm mock`. On a physical phone, also set `EXPO_PUBLIC_API_URL` (see Environments).
+- **"Couldn't load your balances" / "Can't reach KunguBook"**: the mock isn't running, or the phone can't reach it. Start it with `pnpm mock`. On a physical iPhone, keep it on the same Wi-Fi as the Mac and allow **Settings › Expo Go › Local Network**; then reload the app.
 - **Android emulator can't reach the mock**: the app already rewrites `localhost` to `10.0.2.2` on Android. Check that port 4010 is free.
 - **Generated types look stale**: run `pnpm api:sync`, then `pnpm typecheck`.
