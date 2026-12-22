@@ -8,6 +8,7 @@ import {
   type BalanceEffect,
   type Totals,
 } from '../lib/ledger';
+import { bestDuplicate, mergeDuplicate, type DuplicateMatch, type MergeRow } from '../lib/dedupe';
 import { newId } from '../lib/id';
 import type { SqlValue } from './driver';
 import type { LocalStore, StoredRow } from './store';
@@ -49,6 +50,22 @@ export interface TransactionDraft {
   note?: string;
   reference?: string;
   status?: TxnStatus;
+}
+
+/** What a provider message adds to the transaction saved from it (US-09). */
+export interface MessageCapture {
+  source: 'paste';
+  /** Kept in `raw_messages` on this phone only; never on the synced row. */
+  text: string;
+  source_hash: string;
+  reference?: string;
+  /** Only when the message and the account use the same currency. */
+  balance_after?: number;
+}
+
+/** A saved transaction that looks like the one being added. */
+export interface SimilarTransaction extends DuplicateMatch<Txn> {
+  item: TransactionItem;
 }
 
 export interface TransferDraft {
@@ -257,6 +274,26 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     };
   }
 
+  const capturedFields = ({ source, source_hash, reference, balance_after }: MessageCapture): Partial<Txn> => ({
+    source,
+    source_hash,
+    ...(reference ? { reference } : {}),
+    ...(balance_after !== undefined ? { balance_after } : {}),
+  });
+
+  /** Keeps the message text next to its transaction. Must run inside `store.write`. */
+  async function saveText(txnId: string, text: string) {
+    // Forget the texts of deleted transactions. Not done on delete, so Undo keeps them.
+    await store.driver.run(
+      'DELETE FROM raw_messages WHERE txn_id NOT IN (SELECT id FROM transactions WHERE deleted_at IS NULL)',
+    );
+    await store.driver.run('INSERT OR IGNORE INTO raw_messages (txn_id, text, created_at) VALUES (?, ?, ?)', [
+      txnId,
+      text,
+      store.now(),
+    ]);
+  }
+
   async function itemsFor(rows: Txn[]): Promise<TransactionItem[]> {
     const [accts, cats] = await Promise.all([
       store.read<{ json: string }>('SELECT json FROM accounts'),
@@ -411,6 +448,79 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       const row = await newRow(d);
       await store.write(() => save(null, row, true));
       return row;
+    },
+
+    /** Saves a transaction read from a message, and keeps the message text on this phone. */
+    async createFromMessage(d: TransactionDraft, message: MessageCapture) {
+      const row = await newRow(d, capturedFields(message));
+      await store.write(async () => {
+        await save(null, row, true);
+        await saveText(row.id, message.text);
+      });
+      return row;
+    },
+
+    /** The saved transaction most like this one, if any (US-12). Checked before saving; the server checks again. */
+    async findSimilar(
+      d: Pick<TransactionDraft, 'account_id' | 'kind' | 'amount' | 'occurred_at' | 'counterparty_text'>,
+      message: Pick<MessageCapture, 'source_hash' | 'reference'>,
+    ): Promise<SimilarTransaction | null> {
+      const at = Date.parse(d.occurred_at);
+      const twoDays = 2 * 86_400_000;
+      const rows = await store.read<{ json: string }>(
+        `SELECT json FROM transactions WHERE deleted_at IS NULL AND split_parent_id IS NULL AND (
+           (occurred_at >= ? AND occurred_at <= ?)
+           OR json_extract(json, '$.source_hash') = ?
+           OR upper(json_extract(json, '$.reference')) = ?)`,
+        [
+          new Date(at - twoDays).toISOString(),
+          new Date(at + twoDays).toISOString(),
+          message.source_hash,
+          (message.reference ?? '').trim().toUpperCase() || null,
+        ],
+      );
+      const match = bestDuplicate(
+        { ...d, reference: message.reference, source_hash: message.source_hash },
+        rows.map((r) => parse<Txn>(r.json)),
+        tz(),
+      );
+      if (!match) return null;
+      const [item] = await itemsFor([match.existing]);
+      return { ...match, item: item! };
+    },
+
+    /** Merges a message into a saved transaction instead of adding a second one: fills its gaps, changes nothing else. */
+    async mergeMessage(id: string, d: TransactionDraft, message: MessageCapture) {
+      return store.write(async () => {
+        const before = await store.getRow<Txn & StoredRow>('transactions', id);
+        if (!live(before)) throw new ValidationError('This transaction was deleted');
+        const incoming = await newRow(d, {
+          ...capturedFields(message),
+          // The saved one is always the one to keep, whatever this phone's clock says.
+          created_at: '9999-12-31T00:00:00.000Z',
+        });
+        // Transfers have no category, and a split's categories are on its parts.
+        if (before.transfer_group_id || before.has_parts) incoming.category_id = null;
+        if (before.kind !== incoming.kind || before.currency !== incoming.currency) {
+          incoming.fee = 0;
+          incoming.balance_after = null;
+        }
+        const now = store.now();
+        const { kept } = mergeDuplicate(before as MergeRow, incoming as MergeRow, now);
+        const after = { ...(kept as unknown as Txn), updated_at: now, client_updated_at: now };
+        await save(before, after);
+        await saveText(id, message.text);
+        return after;
+      });
+    },
+
+    /** The message a transaction was read from, if it was pasted on this phone. */
+    async messageText(ids: readonly string[]): Promise<string | null> {
+      const rows = await store.read<{ text: string }>(
+        `SELECT text FROM raw_messages WHERE txn_id IN (${ids.map(() => '?').join(', ')}) LIMIT 1`,
+        ids,
+      );
+      return rows[0]?.text ?? null;
     },
 
     async update(id: string, patch: Partial<TransactionDraft>) {

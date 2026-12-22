@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useTheme, type ColorName } from '../theme';
 import { Icon } from './Icon';
 import { Text } from './Text';
@@ -9,6 +9,8 @@ export interface BannerProps {
   /** One plain line. */
   body?: string;
   tone?: 'info' | 'warn' | 'danger';
+  /** One short text button at the end ("Compare"). */
+  action?: { label: string; onPress: () => void };
 }
 
 const TONE: Record<NonNullable<BannerProps['tone']>, { bg: ColorName; fg: ColorName; icon: string }> = {
@@ -18,7 +20,7 @@ const TONE: Record<NonNullable<BannerProps['tone']>, { bg: ColorName; fg: ColorN
 };
 
 /** Design System §4 Banner: one bold line and one plain line; brand-soft, warn or danger. */
-export function Banner({ title, body, tone = 'info' }: BannerProps) {
+export function Banner({ title, body, tone = 'info', action }: BannerProps) {
   const t = useTheme();
   const c = TONE[tone];
   return (
@@ -43,6 +45,24 @@ export function Banner({ title, body, tone = 'info' }: BannerProps) {
           </Text>
         ) : null}
       </View>
+      {action ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={action.label}
+          onPress={action.onPress}
+          style={({ pressed }) => ({
+            minHeight: 44,
+            justifyContent: 'center',
+            alignSelf: 'center',
+            paddingHorizontal: t.space.s2,
+            opacity: pressed ? 0.6 : 1,
+          })}
+        >
+          <Text variant="row" color="brand" style={{ fontFamily: t.type.title3.fontFamily }}>
+            {action.label}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

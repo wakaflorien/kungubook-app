@@ -3,6 +3,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHandlers, createMockDb, createMockServer, kezaOf, seed, type MockDb } from '../../mocks/node';
 import { createApiClient, memoryTokenStore, unwrap } from '../api';
 import { createAuthService } from '../lib/auth/auth-service';
+import { messageCapture, tidyName } from '../features/capture/useCapture';
+import { matchAccount, parseMessage } from '../lib/parsers';
+import { MIGRATIONS } from './driver';
 import { createRepositories } from './repositories';
 import { createLocalStore } from './store';
 import { createSyncEngine } from './sync';
@@ -360,6 +363,127 @@ describe('splits', () => {
     await a.sync.sync();
     expect(kezaOf(mock).transactions.find((t) => t.id === parent.id)?.has_parts).toBe(true);
     expect(await localBalances(a)).toEqual(await serverBalances(a.api));
+  });
+});
+
+describe('pasting a message', () => {
+  const NEW =
+    'You have received 45000 RWF from JEAN PAUL HABIMANA (250788123456) on your mobile money account at 2026-11-18 07:30:00. Message from sender: lunch. Your new balance:457400 RWF. Financial Transaction Id: 7712000111.';
+  // The same payment as the seeded "Aline Umutoni" one, in Airtel's words.
+  const ALINE =
+    'You have received RWF 30,000 from ALINE UMUTONI (0788****21) on 15/11/2026 18:05. New balance: RWF 145,000. Ref: 7712093451';
+
+  async function read(d: Awaited<ReturnType<typeof device>>, text: string) {
+    const parsed = parseMessage(text)!;
+    const account = matchAccount(parsed, await d.accounts.list())!;
+    const draft = {
+      account_id: account.id,
+      kind: parsed.kind,
+      amount: parsed.amount,
+      fee: parsed.fee,
+      occurred_at: parsed.occurred_at,
+      category_id: null as string | null,
+      counterparty_text: tidyName(parsed.counterparty_text),
+    };
+    return { draft, message: messageCapture({ text, parsed }, account.currency!) };
+  }
+
+  it('saves offline, syncs the details and never sends the text', async () => {
+    const a = await device();
+    await a.sync.sync();
+    offline();
+    const { draft, message } = await read(a, NEW);
+    expect(await a.transactions.findSimilar(draft, message)).toBeNull();
+    const saved = await a.transactions.createFromMessage(draft, message);
+    expect((await a.accounts.get(MOMO))!.balance).toBe(412_400 + 45_000);
+    expect(await a.transactions.messageText([saved.id])).toBe(NEW);
+
+    // Nothing waiting to be sent carries the message.
+    const queued = JSON.stringify(await a.store.outbox(['pending']));
+    expect(queued).toContain(message.source_hash);
+    expect(queued).not.toContain('Message from sender');
+    expect(queued).not.toContain('250788123456');
+
+    online();
+    await a.sync.sync();
+    const b = await device();
+    await b.sync.sync();
+    expect((await b.transactions.get(saved.id))!.txn).toMatchObject({
+      source: 'paste',
+      status: 'confirmed',
+      amount: 45_000,
+      counterparty_text: 'Jean Paul Habimana',
+      reference: '7712000111',
+      balance_after: 457_400,
+    });
+    expect(await b.transactions.messageText([saved.id])).toBeNull();
+    // Syncing back doesn't lose it on the phone it was pasted on.
+    expect(await a.transactions.messageText([saved.id])).toBe(NEW);
+  });
+
+  it('recognises a message that was already pasted, even with the details changed', async () => {
+    const a = await device();
+    await a.sync.sync();
+    const { draft, message } = await read(a, NEW);
+    const saved = await a.transactions.createFromMessage(draft, message);
+    const again = await a.transactions.findSimilar(
+      { ...draft, amount: 1, occurred_at: '2026-01-01T00:00:00.000Z' },
+      message,
+    );
+    expect(again).toMatchObject({ strength: 'certain', existing: { id: saved.id } });
+  });
+
+  it('merges into the saved payment: one row, same balance, gaps filled', async () => {
+    const a = await device();
+    await a.sync.sync();
+    const before = await localBalances(a);
+    const count = (await a.transactions.list()).length;
+    const { draft, message } = await read(a, ALINE);
+    const match = (await a.transactions.findSimilar(draft, message))!;
+    expect(match.item.txn.counterparty_text).toBe('Aline Umutoni');
+
+    const merged = await a.transactions.mergeMessage(match.existing.id, draft, message);
+    expect(merged).toMatchObject({
+      id: match.existing.id,
+      category_id: match.existing.category_id,
+      source: match.existing.source,
+      created_at: match.existing.created_at,
+      balance_after: 145_000,
+    });
+    expect(await a.transactions.list()).toHaveLength(count);
+    expect(await localBalances(a)).toEqual(before);
+    expect(await a.transactions.messageText([merged.id])).toBe(ALINE);
+    await a.sync.sync();
+    expect(a.sync.status.rejected).toBe(0);
+    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
+  });
+
+  it('keeps the text through Undo, and forgets it once the transaction stays deleted', async () => {
+    const a = await device();
+    await a.sync.sync();
+    const first = await read(a, NEW);
+    const saved = await a.transactions.createFromMessage(first.draft, first.message);
+    await a.transactions.restore(await a.transactions.remove(saved.id));
+    expect(await a.transactions.messageText([saved.id])).toBe(NEW);
+
+    await a.transactions.remove(saved.id);
+    const second = await read(a, ALINE);
+    await a.transactions.createFromMessage(second.draft, second.message);
+    expect(await a.transactions.messageText([saved.id])).toBeNull();
+  });
+
+  it('upgrades a database made by the previous version', async () => {
+    const driver = nodeDriver();
+    await driver.exec(`${MIGRATIONS[0]} PRAGMA user_version = 1;`);
+    const store = createLocalStore(driver);
+    expect(await store.read('SELECT * FROM raw_messages')).toEqual([]);
+  });
+
+  it('tidies names written in capitals', () => {
+    expect(tidyName('ALINE UMUTONI')).toBe('Aline Umutoni');
+    expect(tidyName('MTN RWANDA LTD')).toBe('MTN Rwanda LTD');
+    expect(tidyName('Simba Supermarket')).toBe('Simba Supermarket');
+    expect(tidyName(undefined)).toBe('');
   });
 });
 

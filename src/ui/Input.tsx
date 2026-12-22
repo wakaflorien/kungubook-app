@@ -16,11 +16,26 @@ export interface InputProps extends Omit<TextInputProps, 'style'> {
   /** Password field with a show/hide button. */
   secure?: boolean;
   trailing?: ReactNode;
+  /** Height of a multiline field while it's empty; it grows with the text. */
+  minHeight?: number;
+  /** A multiline field stops growing here and scrolls inside, so the help or error below stays in view. */
+  maxHeight?: number;
   ref?: Ref<ComponentRef<typeof TextInput>>;
 }
 
 /** Design System §4 Input: label above, 48px field, help below, units at the end. */
-export function Input({ label, help, error, unit, secure, trailing, ref, ...rest }: InputProps) {
+export function Input({
+  label,
+  help,
+  error,
+  unit,
+  secure,
+  trailing,
+  minHeight = 44,
+  maxHeight,
+  ref,
+  ...rest
+}: InputProps) {
   const t = useTheme();
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(true);
@@ -62,7 +77,9 @@ export function Input({ label, help, error, unit, secure, trailing, ref, ...rest
           {...rest}
           style={{
             flex: 1,
-            minHeight: 44,
+            minHeight,
+            maxHeight,
+            textAlignVertical: rest.multiline ? 'top' : 'center',
             color: t.colors.ink,
             fontFamily: t.type.body.fontFamily,
             fontSize: t.type.body.fontSize,

@@ -3,16 +3,23 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useAccounts } from '../../../features/accounts/useAccounts';
+import { messageCapture, tidyName, useCapture, type ReadMessage } from '../../../features/capture/useCapture';
 import {
   useCategories,
+  useCreateFromMessage,
   useCreateTransaction,
   useCreateTransfer,
+  useSimilarTransaction,
   useTransaction,
   useUpdateTransaction,
   useUpdateTransfer,
 } from '../../../features/transactions/useTransactions';
-import type { Acct, Category, TransactionItem } from '../../../db/repositories';
+import { repos } from '../../../config/data';
+import type { Acct, Category, TransactionDraft, TransactionItem } from '../../../db/repositories';
+import { itemTitle } from '../../../features/transactions/TransactionRow';
 import { authErrorMessage } from '../../../lib/auth/auth-service';
+import { formatMoney } from '../../../lib/money';
+import { matchAccount } from '../../../lib/parsers';
 import { useTheme } from '../../../theme';
 import {
   Banner,
@@ -80,9 +87,32 @@ function initialFrom(kind: Kind, accounts: Acct[], source: TransactionItem | nul
   };
 }
 
-/** Screen 11 · Quick add: expense, income or transfer. Also edits a transaction or copies one as new. */
+/** Screen 15: the form filled in from a message. The amount is left out when it's in another currency. */
+function initialFromMessage({ parsed }: ReadMessage, accounts: Acct[]): Initial {
+  const account = matchAccount(parsed, accounts) ?? accounts[0]!;
+  const same = account.currency === parsed.currency;
+  return {
+    kind: parsed.kind,
+    amount: same ? textFromAmount(parsed.amount, parsed.currency) : '',
+    fee: same && parsed.fee ? textFromAmount(parsed.fee, parsed.currency) : '',
+    received: '',
+    accountId: account.id,
+    toAccountId: '',
+    payee: tidyName(parsed.counterparty_text),
+    categoryId: null,
+    note: '',
+    when: new Date(parsed.occurred_at),
+  };
+}
+
+/**
+ * Screen 11 · Quick add: expense, income or transfer. Also edits a transaction, copies one as new, or checks the
+ * details read from a pasted message (15).
+ */
 export default function QuickAdd() {
-  const params = useLocalSearchParams<{ kind?: string; edit?: string; copy?: string }>();
+  const params = useLocalSearchParams<{ kind?: string; edit?: string; copy?: string; capture?: string }>();
+  const read = useCapture((s) => s.read);
+  const message = params.capture ? read : null;
   const sourceId = params.edit ?? params.copy ?? '';
   const source = useTransaction(sourceId);
   const accounts = useAccounts();
@@ -105,7 +135,10 @@ export default function QuickAdd() {
   const kind: Kind = params.kind === 'in' || params.kind === 'transfer' ? params.kind : 'out';
   return (
     <QuickAddForm
-      initial={initialFrom(kind, list, source.data ?? null, !!params.copy)}
+      initial={
+        message ? initialFromMessage(message, list) : initialFrom(kind, list, source.data ?? null, !!params.copy)
+      }
+      message={message}
       accounts={list}
       editing={params.edit ? (source.data ?? null) : null}
     />
@@ -116,8 +149,11 @@ function QuickAddForm({
   initial,
   accounts,
   editing,
+  message,
 }: {
   initial: Initial;
+  /** Set when the form was filled in from a message. */
+  message: ReadMessage | null;
   accounts: Acct[];
   editing: TransactionItem | null;
 }) {
@@ -142,7 +178,13 @@ function QuickAddForm({
   const update = useUpdateTransaction();
   const transfer = useCreateTransfer();
   const updateTransfer = useUpdateTransfer();
-  const saving = create.isPending || update.isPending || transfer.isPending || updateTransfer.isPending;
+  const createFromMessage = useCreateFromMessage();
+  const saving =
+    createFromMessage.isPending ||
+    create.isPending ||
+    update.isPending ||
+    transfer.isPending ||
+    updateTransfer.isPending;
 
   const from = accounts.find((a) => a.id === f.accountId) ?? accounts[0]!;
   const to = accounts.find((a) => a.id === f.toAccountId);
@@ -150,9 +192,36 @@ function QuickAddForm({
   const crossCurrency = f.kind === 'transfer' && !!to && to.currency !== from.currency;
   const options = accounts.map((a) => ({ value: a.id, label: a.name ?? 'Account' }));
 
-  const kinds: Kind[] = editing ? (editing.transfer ? ['transfer'] : ['out', 'in']) : ['out', 'in', 'transfer'];
+  // A message is saved as money in or out; "Transfer" would drop its reference.
+  const kinds: Kind[] = editing?.transfer
+    ? ['transfer']
+    : editing || message
+      ? ['out', 'in']
+      : ['out', 'in', 'transfer'];
 
-  const save = async () => {
+  const amountNow = amountFromText(f.amount, currency);
+  const capture = message ? messageCapture(message, currency) : null;
+  const similar = useSimilarTransaction(
+    message && amountNow && f.kind !== 'transfer'
+      ? {
+          account_id: from.id,
+          kind: f.kind,
+          amount: amountNow,
+          occurred_at: f.when.toISOString(),
+          counterparty_text: f.payee,
+        }
+      : null,
+    capture,
+  ).data;
+  const otherCurrency = !!message && message.parsed.currency !== currency;
+
+  /** Screen 13. Needs a valid form, because Keep both saves it. */
+  const compare = (draft: TransactionDraft, existingId: string) => {
+    useCapture.setState({ draft });
+    router.push(`/capture/compare?id=${existingId}`);
+  };
+
+  const save = async (thenCompare = false) => {
     const amount = amountFromText(f.amount, currency);
     const fee = f.fee ? amountFromText(f.fee, currency) : 0;
     const received = crossCurrency ? amountFromText(f.received, to?.currency ?? currency) : undefined;
@@ -182,7 +251,7 @@ function QuickAddForm({
         if (editing?.transfer) await updateTransfer.mutateAsync({ group: editing.txn.transfer_group_id!, draft });
         else await transfer.mutateAsync(draft);
       } else {
-        const draft = {
+        const draft: TransactionDraft = {
           account_id: from.id,
           kind: f.kind,
           amount: amount!,
@@ -192,6 +261,19 @@ function QuickAddForm({
           counterparty_text: f.payee,
           note: f.note,
         };
+        if (capture) {
+          const match = await repos.transactions.findSimilar(draft, capture);
+          // The same message or reference can't be saved twice, so go to the comparison instead.
+          if (match && (thenCompare || match.strength === 'certain')) {
+            compare(draft, match.existing.id);
+            return;
+          }
+          const saved = await createFromMessage.mutateAsync({ draft, message: capture });
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          router.dismissAll();
+          router.push(`/transactions/${saved.id}`);
+          return;
+        }
         if (editing) await update.mutateAsync({ id: editing.txn.id, patch: draft });
         else await create.mutateAsync(draft);
       }
@@ -203,22 +285,42 @@ function QuickAddForm({
     }
   };
 
-  const title = editing ? `Edit ${KIND_LABEL[f.kind].toLowerCase()}` : 'New transaction';
+  const title = message ? 'Check details' : editing ? `Edit ${KIND_LABEL[f.kind].toLowerCase()}` : 'New transaction';
   return (
     <FlowScreen
       title={title}
       onBack={() => router.back()}
       backIcon="close"
       footer={
-        <Button
-          block
-          loading={saving}
-          label={editing ? 'Save changes' : `Save ${KIND_LABEL[f.kind].toLowerCase()}`}
-          onPress={() => void save()}
-        />
+        <>
+          <Button
+            block
+            loading={saving}
+            label={editing ? 'Save changes' : `Save ${KIND_LABEL[f.kind].toLowerCase()}`}
+            onPress={() => void save()}
+          />
+          {message ? <Button block variant="ghost" label="Discard" onPress={() => router.dismissAll()} /> : null}
+        </>
       }
     >
       {failure ? <Banner tone="danger" title="Couldn't save" body={failure} /> : null}
+      {similar ? (
+        <Banner
+          tone="warn"
+          title={similar.strength === 'certain' ? 'Already in your ledger' : 'Already in your ledger?'}
+          body={`${itemTitle(similar.item)}, ${formatMoney(similar.existing.amount, similar.existing.currency)} on ${new Date(
+            similar.existing.occurred_at,
+          ).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Africa/Kigali' })}.`}
+          action={{ label: 'Compare', onPress: () => void save(true) }}
+        />
+      ) : null}
+      {otherCurrency ? (
+        <Banner
+          tone="warn"
+          title={`This message is in ${message.parsed.currency}`}
+          body={`It says ${formatMoney(message.parsed.amount, message.parsed.currency)}. Enter the amount in ${currency}, or choose another account.`}
+        />
+      ) : null}
       {kinds.length > 1 ? (
         <Segmented
           options={kinds.map((k) => ({ value: k, label: KIND_LABEL[k] }))}
@@ -233,7 +335,7 @@ function QuickAddForm({
         text={f.amount}
         onChangeText={(amount) => set({ amount })}
         error={errors.amount}
-        autoFocus={!editing}
+        autoFocus={!editing && !message}
       />
 
       <Select
@@ -241,6 +343,11 @@ function QuickAddForm({
         value={from.id}
         options={options}
         onChange={(accountId) => set({ accountId })}
+        help={
+          message && !matchAccount(message.parsed, accounts)
+            ? "The message doesn't say which account. Check this one."
+            : undefined
+        }
       />
       {f.kind === 'transfer' ? (
         <>
@@ -273,6 +380,11 @@ function QuickAddForm({
       )}
 
       <DateTimeField label="Date" value={f.when} max={new Date()} onChange={(when) => set({ when })} />
+      {message?.parsed.date_guessed ? (
+        <Text variant="sub" color="ink2" style={{ marginTop: -t.space.s3 }}>
+          The message has no date, so this is today.
+        </Text>
+      ) : null}
 
       {f.kind !== 'transfer' ? (
         <View style={{ gap: t.space.s2 }}>
@@ -311,6 +423,18 @@ function QuickAddForm({
         maxLength={500}
         multiline
       />
+      {capture?.reference || capture?.balance_after !== undefined ? (
+        <Text variant="sub" color="ink2">
+          {[
+            capture?.reference ? `Reference ${capture.reference}` : null,
+            capture?.balance_after !== undefined
+              ? `Balance after ${formatMoney(capture.balance_after, currency)}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </Text>
+      ) : null}
     </FlowScreen>
   );
 }

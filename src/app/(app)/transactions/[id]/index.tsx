@@ -4,6 +4,7 @@ import { ActionSheetIOS, Alert, Platform, View } from 'react-native';
 import { itemAmountKind, itemTile, itemTitle } from '../../../../features/transactions/TransactionRow';
 import {
   useConfirmTransaction,
+  useMessageText,
   useRemoveTransaction,
   useRestoreTransaction,
   useTransaction,
@@ -73,6 +74,7 @@ export default function TransactionDetail() {
   const remove = useRemoveTransaction();
   const restore = useRestoreTransaction();
   const confirm = useConfirmTransaction();
+  const { data: message } = useMessageText(item?.transfer ? [item.transfer.out.id, item.transfer.in.id] : [id]);
 
   if (!item) {
     return (
@@ -205,6 +207,20 @@ export default function TransactionDetail() {
                 end={<Amount value={p.txn.amount} currency={currency} arrow={false} />}
               />
             ))}
+          </Card>
+        </View>
+      ) : null}
+
+      {message ? (
+        <View style={{ gap: t.space.s3 }}>
+          <SectionHeader title="Original message" />
+          <Card>
+            <Text variant="sub" selectable>
+              {message}
+            </Text>
+            <Text variant="sub" color="ink2" style={{ marginTop: t.space.s2 }}>
+              Kept on this phone only.
+            </Text>
           </Card>
         </View>
       ) : null}

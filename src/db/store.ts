@@ -247,7 +247,8 @@ export function createLocalStore(driver: SqlDriver, options: LocalStoreOptions =
     /** Forget every synced row and local change. */
     async clear() {
       await write(async () => {
-        for (const t of [...SYNC_TABLES, 'outbox', 'meta', 'sync_conflicts']) await driver.run(`DELETE FROM ${t}`);
+        for (const t of [...SYNC_TABLES, 'outbox', 'meta', 'sync_conflicts', 'raw_messages'])
+          await driver.run(`DELETE FROM ${t}`);
       });
     },
   };

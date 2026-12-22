@@ -37,6 +37,7 @@ export default function AppLayout() {
         }}
       />
       <Stack.Screen name="transactions/new" options={{ presentation: 'modal', headerTransparent: false }} />
+      <Stack.Screen name="capture/compare" options={{ presentation: 'modal', headerTransparent: false }} />
       <Stack.Screen name="transactions/[id]/split" options={{ presentation: 'modal', headerTransparent: false }} />
       <Stack.Screen name="accounts/index" options={nativeHeaderOptions(t, { large: true })} />
       <Stack.Screen name="accounts/new" options={{ presentation: 'modal', headerTransparent: false }} />

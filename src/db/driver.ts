@@ -71,6 +71,14 @@ export const MIGRATIONS: readonly string[] = [
     at TEXT NOT NULL
   );
   `,
+  // The text of pasted messages. Never synced (TRD §5.1): it isn't part of the row, so no push can include it.
+  `
+  CREATE TABLE IF NOT EXISTS raw_messages (
+    txn_id TEXT PRIMARY KEY NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export async function migrate(driver: SqlDriver) {

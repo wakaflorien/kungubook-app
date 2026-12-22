@@ -51,6 +51,8 @@ const SOURCE: Record<SourceKind, { label: string; icon: string }> = {
   adjustment: { label: 'Adjust', icon: 'tune' },
 };
 
+export const sourceLabel = (source: SourceKind) => SOURCE[source].label;
+
 /** Source tag under a row amount. Always neutral. */
 export function SourceTag({ source }: { source: SourceKind }) {
   const t = useTheme();

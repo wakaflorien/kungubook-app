@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { repos } from '../../config/data';
 import type {
+  MessageCapture,
   SplitPart,
   TransactionDraft,
   TransactionFilter,
@@ -71,6 +72,22 @@ export const useCategories = (direction?: TxnKind) =>
   useLocalQuery(['categories', direction ?? 'all'], () => repos.categories.list(direction));
 
 export const useCreateTransaction = () => useLocalMutation((d: TransactionDraft) => repos.transactions.create(d));
+export const useCreateFromMessage = () =>
+  useLocalMutation(({ draft, message }: { draft: TransactionDraft; message: MessageCapture }) =>
+    repos.transactions.createFromMessage(draft, message),
+  );
+export const useMergeMessage = () =>
+  useLocalMutation(({ id, draft, message }: { id: string; draft: TransactionDraft; message: MessageCapture }) =>
+    repos.transactions.mergeMessage(id, draft, message),
+  );
+/** The saved transaction most like a message being added; null without a message or a match. */
+export const useSimilarTransaction = (d: TransactionDraft | null, message: MessageCapture | null) =>
+  useLocalQuery(
+    ['similar', d?.account_id, d?.kind, d?.amount, d?.occurred_at, d?.counterparty_text, message?.source_hash],
+    async () => (d && message ? repos.transactions.findSimilar(d, message) : null),
+  );
+export const useMessageText = (ids: readonly string[]) =>
+  useLocalQuery(['message-text', ...ids], () => repos.transactions.messageText(ids));
 export const useUpdateTransaction = () =>
   useLocalMutation(({ id, patch }: { id: string; patch: Partial<TransactionDraft> }) =>
     repos.transactions.update(id, patch),
