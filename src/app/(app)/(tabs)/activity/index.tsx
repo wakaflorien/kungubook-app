@@ -32,6 +32,8 @@ export default function ActivityScreen() {
   const filters = useActivityFilters();
   const query = toQuery(filters);
   const { data: items, isPending } = useTransactions(query);
+  // Tells "nothing this month" apart from "nothing at all" when the list is empty.
+  const { data: latest } = useTransactions({ limit: 1 });
   const { data: sums } = useTransactionTotals(query);
   const accounts = useAccounts().data?.data ?? [];
   const { refreshing, refresh } = useRefresh();
@@ -50,6 +52,27 @@ export default function ActivityScreen() {
       : 'In & out';
   const count = activeFilterCount(filters);
   const searching = !!filters.q.trim();
+  const empty =
+    searching || count
+      ? {
+          icon: 'search_off',
+          title: 'Nothing matches',
+          body: 'Try another word, or reset the filters.',
+          action: { label: 'Reset filters', onPress: () => filters.reset() },
+        }
+      : latest?.length
+        ? {
+            icon: 'receipt_long',
+            title: 'Nothing this month yet',
+            body: 'Your earlier transactions are still here.',
+            action: { label: 'Show all time', onPress: () => filters.set({ period: 'all' }) },
+          }
+        : {
+            icon: 'receipt_long',
+            title: 'No activity yet',
+            body: 'Transactions you add, paste or import show up here, grouped by day.',
+            action: { label: 'Add a transaction', onPress: () => router.push('/add') },
+          };
 
   return (
     <Screen title="Activity" refreshing={refreshing} onRefresh={() => void refresh()}>
@@ -100,21 +123,8 @@ export default function ActivityScreen() {
         </Card>
       ) : null}
 
-      {isPending ? null : groups.length === 0 ? (
-        <EmptyState
-          icon={searching || count ? 'search_off' : 'receipt_long'}
-          title={searching || count ? 'Nothing matches' : 'No activity yet'}
-          body={
-            searching || count
-              ? 'Try another word, or reset the filters.'
-              : 'Transactions you add, paste or import show up here, grouped by day.'
-          }
-          action={
-            searching || count
-              ? { label: 'Reset filters', onPress: () => filters.reset() }
-              : { label: 'Add a transaction', onPress: () => router.push('/add') }
-          }
-        />
+      {isPending || !latest ? null : groups.length === 0 ? (
+        <EmptyState {...empty} />
       ) : (
         groups.map((g) => (
           <View key={g.day} style={{ gap: t.space.s2 }}>

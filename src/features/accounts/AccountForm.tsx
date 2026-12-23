@@ -102,7 +102,7 @@ export function AccountForm({
     try {
       const saved = account
         ? await update.mutateAsync({ ...body, version: account.version })
-        : await create.mutateAsync({ id: newId(), ...body, opening_date: new Date().toISOString().slice(0, 10) });
+        : await create.mutateAsync({ id: newId(), ...body });
       onDone(saved);
     } catch (e) {
       setFailure(authErrorMessage(e));

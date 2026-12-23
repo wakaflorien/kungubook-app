@@ -30,6 +30,13 @@ describe('formatMoney', () => {
     expect(formatMoney(950, 'RWF', { compact: true })).toBe('RWF 950');
   });
 
+  it('keeps one decimal below 100K, so small totals are not rounded away', () => {
+    expect(formatMoney(1_500, 'RWF', { compact: true })).toBe('RWF 1.5K');
+    expect(formatMoney(75_000, 'RWF', { compact: true })).toBe('RWF 75K');
+    expect(formatMoney(18_750, 'RWF', { compact: true })).toBe('RWF 18.8K');
+    expect(formatMoney(99_960, 'RWF', { compact: true })).toBe('RWF 100K');
+  });
+
   it('rejects non-integer minor units', () => {
     expect(() => formatMoney(1.5, 'RWF')).toThrow(TypeError);
   });

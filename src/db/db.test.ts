@@ -363,6 +363,16 @@ describe('splits', () => {
   });
 });
 
+describe('new accounts', () => {
+  it("opens an account on the user's day, not the UTC day", async () => {
+    // 01:13 on 23 December in Kigali is still 22 December in UTC.
+    const a = await device({ now: new Date('2026-12-22T23:13:00Z') });
+    await a.accounts.create({ name: 'Cash box', type: 'cash', currency: 'RWF', opening_balance: 20_000 });
+    const saved = (await a.accounts.list()).find((x) => x.name === 'Cash box');
+    expect(saved?.opening_date).toBe('2026-12-23');
+  });
+});
+
 describe('conflicts', () => {
   it('keeps the later edit (last write wins) and logs the losing copy', async () => {
     const clockA = { now: new Date('2026-11-18T10:00:00Z') };
