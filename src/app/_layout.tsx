@@ -26,6 +26,7 @@ import * as SystemUI from 'expo-system-ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, LogBox, Platform, View } from 'react-native';
 import { queryClient } from '../config/api';
+import { DatabaseProblemScreen } from '../features/security/DatabaseProblemScreen';
 import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
 import { useSession, type OnboardingStep } from '../state/session';
@@ -201,6 +202,7 @@ export default function RootLayout() {
     MaterialSymbolsRounded_500Medium_Filled,
   });
   const status = useSession((s) => s.status);
+  const databaseProblem = useSession((s) => s.databaseProblem);
 
   useEffect(() => {
     void useSession.getState().boot();
@@ -216,7 +218,7 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider appearance="system">
-        <Navigator />
+        {databaseProblem ? <DatabaseProblemScreen problem={databaseProblem} /> : <Navigator />}
       </ThemeProvider>
     </QueryClientProvider>
   );
