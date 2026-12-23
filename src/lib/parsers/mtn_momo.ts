@@ -1,13 +1,64 @@
 import { makeProvider } from './template';
 
-/** MTN Mobile Money Rwanda. Wording and sender IDs are assumed, not yet checked against real messages: `M-Money`, `MoMo`, `MTN`, `182`. */
+/**
+ * MTN Mobile Money Rwanda. Sender `M-Money` and the templates marked "real" follow messages seen in December 2026.
+ * The others, and the senders `MTN` and `182`, are still assumed.
+ */
 export const mtnMomo = makeProvider(
   'mtn_momo',
   (sender, text) =>
     sender
       ? /^(m-?money|mo-?mo|mtn(?: ?momo)?|182)$/i.test(sender.trim())
-      : /\*182\*|\*16[25]\*|mobile money account|\bTxId:/i.test(text),
+      : /\*182\*|\*16[245]\*|mobile money account|\bTxId:|\bFT Id:|^TransactionId:/i.test(text),
   [
+    // Real.
+    {
+      name: 'merchant',
+      version: 3,
+      kind: 'out',
+      hint: 'merchant',
+      pattern: String.raw`TxId:\s*{ref}\*S\*Your payment of {amount} to {party} {code} was completed at {date}\.\s*Balance:\s*{bal}\.\s*Fee:?\s*{fee}`,
+    },
+    // Real: a bill or service paid with a token.
+    {
+      name: 'bill',
+      version: 1,
+      kind: 'out',
+      hint: 'merchant',
+      pattern: String.raw`TxId:\s*{ref}\*S\*Your payment of {amount} to {party} with token\b.{0,60}? was completed at {date}\.\s*Fee:?\s*{fee}\s*\.\s*Balance:\s*{bal}`,
+    },
+    // Real: a company takes the payment (online checkout, bundles).
+    {
+      name: 'debit',
+      version: 1,
+      kind: 'out',
+      hint: 'merchant',
+      pattern: String.raw`\*164\*S\*.*?A transaction of {amount} by {party} was completed at {date}\.\s*Balance:\s*{bal}\s*\.\s*Fee:?\s*{fee}\s*\.\s*FT Id:\s*{ref}`,
+    },
+    // Real: MoMo to a bank account. The time carries milliseconds and an offset.
+    {
+      name: 'to_bank',
+      version: 1,
+      kind: 'out',
+      hint: 'sent',
+      pattern: String.raw`TransactionId:\s*{ref} Your payment of {amount} to {party} at [^.]*?\bBANK\b[^.]*? with token and ET Id:\s*SUCCESSFUL at {date}\S*?\.\s*Fee:\s*{fee}\s*\.\s*Balance:?\s*{bal}`,
+    },
+    // Real. No reference in this one.
+    {
+      name: 'sent',
+      version: 2,
+      kind: 'out',
+      hint: 'sent',
+      pattern: String.raw`\*165\*S\*{amount} transferred to {party} \({phone}\) at {date}\s*\.\s*Fee:\s*{fee}\s*\.\s*Balance:\s*{bal}`,
+    },
+    // Real.
+    {
+      name: 'received',
+      version: 2,
+      kind: 'in',
+      hint: 'received',
+      pattern: String.raw`You have received {amount} from {party} \({phone}\) at {date}\s*\.\s*Balance:\s*{bal}\s*\.\s*FT Id:\s*{ref}`,
+    },
     {
       name: 'merchant',
       version: 1,
@@ -44,6 +95,7 @@ export const mtnMomo = makeProvider(
       hint: 'sent',
       pattern: String.raw`\*165\*S\*{amount} transferred to {party} \({phone}\) (?:from \S+ )?at {date}\s*\.?\s*Fee was:?\s*{fee}\.\s*New balance:\s*{bal}(?:.*?Transaction Id:\s*{ref})?`,
     },
+    // Real, including when the money comes from a bank.
     {
       name: 'received',
       version: 1,

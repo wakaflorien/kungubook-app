@@ -52,7 +52,7 @@ export interface Template {
   name: string;
   version: number;
   kind: 'in' | 'out';
-  /** Regex source with `{amount}`, `{fee}`, `{bal}`, `{date}`, `{party}`, `{phone}`, `{ref}`, `{last}`, `{code}` slots. */
+  /** Regex source with `{amount}`, `{fee}`, `{fee2}`, `{bal}`, `{date}`, `{party}`, `{phone}`, `{ref}`, `{last}`, `{code}` slots. */
   pattern: string;
   hint?: ParsedHint;
   /** Fixed counterparty when the message doesn't name one (airtime). */

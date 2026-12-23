@@ -1,8 +1,8 @@
 /**
  * Fixture messages for every parser template (TRD §5.1). CI keeps 100% of them passing.
  * Add a fixture before changing a template, and one for every new real-world format.
- * UNVERIFIED: the wording is a best guess at each provider's layout, not copied from real SMS. Replace these with real
- * messages before relying on a template. Names, numbers and references are made up; real messages must be redacted (with consent) before they go here.
+ * Fixtures named "real layout" follow real MTN MoMo and BK messages. The others, and everything for Airtel and Equity,
+ * are UNVERIFIED guesses. Names, numbers and references are always made up; redact real messages (with consent) first.
  * Times in `expect` are UTC: the messages are Kigali time (UTC+2).
  */
 import type { ParsedTxn } from '../types';
@@ -186,6 +186,113 @@ export const mtnMomoFixtures: Fixture[] = [
     sender: '182',
     text: '*162*TxId:7712349999*S*You have bought 5,000 RWF of airtime at 2026-11-16 10:00:00. Your new balance: 396,300 RWF.',
     expect: { parser: 'mtn_momo.airtime@1', amount: 5_000, counterparty_text: 'MTN airtime', balance_after: 396_300 },
+  },
+  // Layouts below were checked against real messages in December 2026; names, numbers, amounts and references are made up.
+  {
+    name: 'real layout: sent, no reference, fee and balance run together',
+    sender: 'M-Money',
+    text: '*165*S*1500 RWF transferred to Jean Bosco MUGABO (250788123456) at 2026-12-21 19:34:12 .Fee: 100RWF.Balance: 2600RWF.Dial *182*1*3# and send money abroad *EN#',
+    expect: {
+      parser: 'mtn_momo.sent@2',
+      kind: 'out',
+      amount: 1_500,
+      fee: 100,
+      balance_after: 2_600,
+      counterparty_text: 'Jean Bosco MUGABO',
+      counterparty_phone: '+250788123456',
+      occurred_at: '2026-12-21T17:34:12.000Z',
+      reference: undefined,
+    },
+  },
+  {
+    name: 'real layout: merchant payment "was completed"',
+    sender: 'M-Money',
+    text: 'TxId:32600000001*S*Your payment of 12,000 RWF to KIGALI TRANSPORT Ltd 051234 was completed at 2026-12-17 19:23:04.  Balance: 4,600 RWF. Fee 0 RWF.*EN#',
+    expect: {
+      parser: 'mtn_momo.merchant@3',
+      kind: 'out',
+      amount: 12_000,
+      fee: 0,
+      balance_after: 4_600,
+      counterparty_text: 'KIGALI TRANSPORT Ltd',
+      merchant_code: '051234',
+      reference: '32600000001',
+      occurred_at: '2026-12-17T17:23:04.000Z',
+    },
+  },
+  {
+    name: 'real layout: bill payment with a token',
+    sender: 'M-Money',
+    text: '*162*TxId:32600000002*S*Your payment of 100000 RWF to UMOJA / SAVINGS  with token  and ET Id: 905000 was completed at 2026-12-17 19:17:00. Fee 0 RWF. Balance: 19300 RWF . Message: --. *EN#',
+    expect: {
+      parser: 'mtn_momo.bill@1',
+      kind: 'out',
+      amount: 100_000,
+      fee: 0,
+      balance_after: 19_300,
+      counterparty_text: 'UMOJA / SAVINGS',
+      reference: '32600000002',
+      occurred_at: '2026-12-17T17:17:00.000Z',
+    },
+  },
+  {
+    name: 'real layout: transaction by a company',
+    sender: 'M-Money',
+    text: "*164*S*Y'ello, A transaction of 31000 RWF by ONLINE SHOP RWANDA Limited was completed at 2026-12-21 10:24:39. Balance:4200 RWF. Fee  0 RWF. FT Id: 32600000003. ET  Id: 00000000-1111-2222-3333-444444444444.*EN#",
+    expect: {
+      parser: 'mtn_momo.debit@1',
+      kind: 'out',
+      amount: 31_000,
+      fee: 0,
+      balance_after: 4_200,
+      counterparty_text: 'ONLINE SHOP RWANDA Limited',
+      reference: '32600000003',
+      occurred_at: '2026-12-21T08:24:39.000Z',
+    },
+  },
+  {
+    name: 'real layout: sent to a bank account',
+    sender: 'M-Money',
+    text: 'TransactionId: 32600000004 Your payment of 30000 RWF to KEZA MUTONI at BANK OF KIGALI with token and ET Id: SUCCESSFUL at 2026-12-22T21:15:23.582+02:00.Fee: 20 RWF. Balance 19900 RWF.',
+    expect: {
+      parser: 'mtn_momo.to_bank@1',
+      kind: 'out',
+      amount: 30_000,
+      fee: 20,
+      balance_after: 19_900,
+      counterparty_text: 'KEZA MUTONI',
+      reference: '32600000004',
+      occurred_at: '2026-12-22T19:15:23.000Z',
+    },
+  },
+  {
+    name: 'real layout: received, short form',
+    sender: 'M-Money',
+    text: 'You have received 4500 RWF from Aline UMUTONI (*********179) at 2026-12-15 10:21:40 . Balance:4800 RWF. FT Id: 32600000005',
+    expect: {
+      parser: 'mtn_momo.received@2',
+      kind: 'in',
+      amount: 4_500,
+      balance_after: 4_800,
+      counterparty_text: 'Aline UMUTONI',
+      counterparty_phone: undefined,
+      reference: '32600000005',
+      occurred_at: '2026-12-15T08:21:40.000Z',
+    },
+  },
+  {
+    name: 'real layout: received from a bank account',
+    sender: 'M-Money',
+    text: 'You have received 30000 RWF from MUTONI KEZA (*********915) on your mobile money account at 2026-12-21 10:21:33. Message from Sender:MUTONI KEZA,AcctId:XXXXXXXXX123,FSP:Bank of Kigali. Your new balance:35200 RWF. Financial Transaction Id: 32600000006',
+    expect: {
+      parser: 'mtn_momo.received@1',
+      kind: 'in',
+      amount: 30_000,
+      balance_after: 35_200,
+      counterparty_text: 'MUTONI KEZA',
+      reference: '32600000006',
+      occurred_at: '2026-12-21T08:21:33.000Z',
+    },
   },
 ];
 
@@ -446,6 +553,63 @@ export const bkFixtures: Fixture[] = [
     sender: 'BK',
     text: 'BK: RWF 30,000 transferred from ****5521 to UWIMANA CLAIRE on 05-Nov-2026 14:00. Ref: FT26309TR10. Avail. Bal: RWF 1,290,000.',
     expect: { parser: 'bk.transfer@1', amount: 30_000, fee: 0, counterparty_text: 'UWIMANA CLAIRE' },
+  },
+  // Layouts below were checked against real messages in December 2026; names, numbers, amounts and references are made up.
+  {
+    name: 'real layout: eKash transfer from the app',
+    sender: 'BKeBANK',
+    text: 'TRANSFER - EKASH Beneficiary: Aline Umutoni Credited account: 0788123456 Debited account: 100000005521 Amount:RWF 2000.00 Transaction Charge:RWF 20 Event #:FTCM26353AAAAAA1 Status: COMPLETED Date: 2026-12-19 21:16:15.212 Channel:MOBILE Available Balance:RWF 259,200 For enquiry call BK:250788143000/4455',
+    expect: {
+      parser: 'bk.ekash@1',
+      kind: 'out',
+      amount: 2_000,
+      fee: 20,
+      balance_after: 259_200,
+      counterparty_text: 'Aline Umutoni',
+      counterparty_phone: '+250788123456',
+      number_last: '5521',
+      reference: 'FTCM26353AAAAAA1',
+      occurred_at: '2026-12-19T19:16:15.000Z',
+    },
+  },
+  {
+    name: 'real layout: the French alert for the same eKash transfer',
+    sender: 'BK BANK',
+    text: 'Cher/Chère MUTONI KEZA, votre compte ********5521 a été débité de RWF2,000. Réf : FTCM26353AAAAAA1 le 19-12-2026 21:16:16. Description de la transaction : EKASH P2P-NEW APP. Frais de transaction : RWF20. Frais de notification : RWF0. Solde disponible : RWF259,200. Pour toute demande d information, appelez BK : 250788143000',
+    expect: {
+      parser: 'bk.ekash_fr@1',
+      kind: 'out',
+      amount: 2_000,
+      fee: 20,
+      balance_after: 259_200,
+      // The name is only in the English message, so merging the two fills it in.
+      counterparty_text: undefined,
+      number_last: '5521',
+      reference: 'FTCM26353AAAAAA1',
+      occurred_at: '2026-12-19T19:16:16.000Z',
+    },
+  },
+  {
+    name: 'French debit adds the notification fee',
+    sender: 'BK BANK',
+    text: 'Cher/Chère MUTONI KEZA, votre compte ********5521 a été débité de RWF5,000. Réf : FTCM26353AAAAAA2 le 19-12-2026 08:00:00. Description de la transaction : POS KIGALI. Frais de transaction : RWF100. Frais de notification : RWF10. Solde disponible : RWF254,090. Pour toute demande d information, appelez BK : 250788143000',
+    expect: { parser: 'bk.debit_fr@1', kind: 'out', amount: 5_000, fee: 110, counterparty_text: 'POS KIGALI' },
+  },
+  {
+    name: 'real layout: French credit',
+    sender: 'BK BANK',
+    text: 'Cher/Chère MUTONI KEZA, votre compte ********5521 a été crédité de RWF7,300. Réf : FTCM26348AAAAAA3 le 14-12-2026 14:55:43. Description de la transaction : Incoming Trsf frm local banks. Frais de transaction : RWF0. Frais de notification : RWF0. Solde disponible : RWF15,700. Pour toute demande d information, appelez BK : 250788143000',
+    expect: {
+      parser: 'bk.credit_fr@1',
+      kind: 'in',
+      amount: 7_300,
+      fee: 0,
+      balance_after: 15_700,
+      counterparty_text: 'Incoming Trsf frm local banks',
+      number_last: '5521',
+      reference: 'FTCM26348AAAAAA3',
+      occurred_at: '2026-12-14T12:55:43.000Z',
+    },
   },
 ];
 

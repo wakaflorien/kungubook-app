@@ -27,6 +27,8 @@ const MONTHS = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
 const SLOTS: Record<string, string> = {
   amount: money('amount'),
   fee: money('fee'),
+  /** A second charge on the same message, added to the fee. */
+  fee2: money('fee2'),
   bal: money('bal'),
   date: String.raw`(?<date>\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}${TIME}|\d{1,2}[ -](?:${MONTHS})[a-z]*[ -]\d{2,4}${TIME})`,
   party: String.raw`(?<party>[^()]+?)`,
@@ -38,7 +40,7 @@ const SLOTS: Record<string, string> = {
 
 /** Turns a template pattern into a regex: spaces match any whitespace, `{slot}`s become named groups. */
 export function compile(pattern: string): RegExp {
-  const src = pattern.replace(/ /g, String.raw`\s+`).replace(/\{(\w+)\}/g, (_, slot: string) => {
+  const src = pattern.replace(/ /g, String.raw`\s+`).replace(/\{([a-z]\w*)\}/g, (_, slot: string) => {
     const frag = SLOTS[slot];
     if (!frag) throw new Error(`Unknown template slot {${slot}}`);
     return frag;
@@ -119,7 +121,7 @@ export function buildParsed(
   const amount = g.amount ? parseMoney(g.amount, currency) : null;
   if (!amount || amount <= 0) return null;
   // A card charged in USD still reports its balance in the account's currency, so each figure uses its own code.
-  const minor = (name: 'fee' | 'bal') => {
+  const minor = (name: 'fee' | 'fee2' | 'bal') => {
     const v = g[name];
     const code = canonicalCurrency(g[`${name}c1`] ?? g[`${name}c2`]) ?? currency;
     return v ? (parseMoney(v, code) ?? undefined) : undefined;
@@ -133,7 +135,7 @@ export function buildParsed(
     kind: tpl.kind,
     amount,
     currency,
-    fee: minor('fee') ?? 0,
+    fee: (minor('fee') ?? 0) + (minor('fee2') ?? 0),
     occurred_at: occurred ?? (opts.now ?? new Date()).toISOString(),
     date_guessed: !occurred,
     source_hash: sourceHash(text),
