@@ -20,8 +20,8 @@ export type ReceivedOutcome =
   /** Not a payment message. */
   | { result: 'ignored' };
 
-/** Below this, a detail such as the date or the direction was guessed. */
-const SURE = 0.9;
+/** Known layouts score above this, even the ones with no date: the message has just arrived, so its time is right. */
+const SURE = 0.8;
 
 /**
  * Records a received message without asking (US-25). Only known layouts on a known account are recorded.
@@ -33,10 +33,17 @@ export async function recordReceived(repos: Repos, m: ReceivedMessage): Promise<
   if (!parsed) return { result: 'ignored' };
   const read: ReadMessage = { text, parsed, source: m.source };
   // Offers and chats mention amounts too. A payment message also has a balance or a reference.
-  if (parsed.provider === 'other' && parsed.balance_after === undefined && !parsed.reference) {
+  if (
+    parsed.provider === 'other' &&
+    parsed.balance_after === undefined &&
+    !parsed.reference &&
+    !/\b(?:debited|credited)\b/i.test(text)
+  ) {
     return { result: 'ignored' };
   }
   const account = matchAccount(parsed, await repos.accounts.list());
+  // Money moving between the user's own accounts isn't spending, so they choose the other account.
+  if (parsed.transfer_hint) return { result: 'waiting', read };
   if (parsed.confidence < SURE || !account || account.currency !== parsed.currency) return { result: 'waiting', read };
 
   const draft: TransactionDraft = {
