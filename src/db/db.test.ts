@@ -3,6 +3,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHandlers, createMockDb, createMockServer, kezaOf, seed, type MockDb } from '../../mocks/node';
 import { createApiClient, memoryTokenStore, unwrap } from '../api';
 import { createAuthService } from '../lib/auth/auth-service';
+import { recordReceived } from '../features/capture/received';
+import { messageCapture, tidyName } from '../features/capture/useCapture';
+import { matchAccount, parseMessage } from '../lib/parsers';
+import { MIGRATIONS } from './driver';
 import { createRepositories } from './repositories';
 import { createLocalStore } from './store';
 import { createSyncEngine } from './sync';
@@ -360,6 +364,309 @@ describe('splits', () => {
     await a.sync.sync();
     expect(kezaOf(mock).transactions.find((t) => t.id === parent.id)?.has_parts).toBe(true);
     expect(await localBalances(a)).toEqual(await serverBalances(a.api));
+  });
+});
+
+describe('pasting a message', () => {
+  const NEW =
+    'You have received 45000 RWF from JEAN PAUL HABIMANA (250788123456) on your mobile money account at 2026-11-18 07:30:00. Message from sender: lunch. Your new balance:457400 RWF. Financial Transaction Id: 7712000111.';
+  // The same payment as the seeded "Aline Umutoni" one, in Airtel's words.
+  const ALINE =
+    'You have received RWF 30,000 from ALINE UMUTONI (0788****21) on 15/11/2026 18:05. New balance: RWF 145,000. Ref: 7712093451';
+
+  async function read(d: Awaited<ReturnType<typeof device>>, text: string) {
+    const parsed = parseMessage(text)!;
+    const account = matchAccount(parsed, await d.accounts.list())!;
+    const draft = {
+      account_id: account.id,
+      kind: parsed.kind,
+      amount: parsed.amount,
+      fee: parsed.fee,
+      occurred_at: parsed.occurred_at,
+      category_id: null as string | null,
+      counterparty_text: tidyName(parsed.counterparty_text),
+    };
+    return { draft, message: messageCapture({ text, parsed }, account.currency!) };
+  }
+
+  it('saves offline, syncs the details and never sends the text', async () => {
+    const a = await device();
+    await a.sync.sync();
+    offline();
+    const { draft, message } = await read(a, NEW);
+    expect(await a.transactions.findSimilar(draft, message)).toBeNull();
+    const saved = await a.transactions.createFromMessage(draft, message);
+    expect((await a.accounts.get(MOMO))!.balance).toBe(412_400 + 45_000);
+    expect(await a.transactions.messageText([saved.id])).toBe(NEW);
+
+    // Nothing waiting to be sent carries the message.
+    const queued = JSON.stringify(await a.store.outbox(['pending']));
+    expect(queued).toContain(message.source_hash);
+    expect(queued).not.toContain('Message from sender');
+    expect(queued).not.toContain('250788123456');
+
+    online();
+    await a.sync.sync();
+    const b = await device();
+    await b.sync.sync();
+    expect((await b.transactions.get(saved.id))!.txn).toMatchObject({
+      source: 'paste',
+      status: 'confirmed',
+      amount: 45_000,
+      counterparty_text: 'Jean Paul Habimana',
+      reference: '7712000111',
+      balance_after: 457_400,
+    });
+    expect(await b.transactions.messageText([saved.id])).toBeNull();
+    // Syncing back doesn't lose it on the phone it was pasted on.
+    expect(await a.transactions.messageText([saved.id])).toBe(NEW);
+  });
+
+  it('recognises a message that was already pasted, even with the details changed', async () => {
+    const a = await device();
+    await a.sync.sync();
+    const { draft, message } = await read(a, NEW);
+    const saved = await a.transactions.createFromMessage(draft, message);
+    const again = await a.transactions.findSimilar(
+      { ...draft, amount: 1, occurred_at: '2026-01-01T00:00:00.000Z' },
+      message,
+    );
+    expect(again).toMatchObject({ strength: 'certain', existing: { id: saved.id } });
+  });
+
+  it('merges into the saved payment: one row, same balance, gaps filled', async () => {
+    const a = await device();
+    await a.sync.sync();
+    const before = await localBalances(a);
+    const count = (await a.transactions.list()).length;
+    const { draft, message } = await read(a, ALINE);
+    const match = (await a.transactions.findSimilar(draft, message))!;
+    expect(match.item.txn.counterparty_text).toBe('Aline Umutoni');
+
+    const merged = await a.transactions.mergeMessage(match.existing.id, draft, message);
+    expect(merged).toMatchObject({
+      id: match.existing.id,
+      category_id: match.existing.category_id,
+      source: match.existing.source,
+      created_at: match.existing.created_at,
+      balance_after: 145_000,
+    });
+    expect(await a.transactions.list()).toHaveLength(count);
+    expect(await localBalances(a)).toEqual(before);
+    expect(await a.transactions.messageText([merged.id])).toBe(ALINE);
+    await a.sync.sync();
+    expect(a.sync.status.rejected).toBe(0);
+    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
+  });
+
+  it('keeps the text through Undo, and forgets it once the transaction stays deleted', async () => {
+    const a = await device();
+    await a.sync.sync();
+    const first = await read(a, NEW);
+    const saved = await a.transactions.createFromMessage(first.draft, first.message);
+    await a.transactions.restore(await a.transactions.remove(saved.id));
+    expect(await a.transactions.messageText([saved.id])).toBe(NEW);
+
+    await a.transactions.remove(saved.id);
+    const second = await read(a, ALINE);
+    await a.transactions.createFromMessage(second.draft, second.message);
+    expect(await a.transactions.messageText([saved.id])).toBeNull();
+  });
+
+  it('upgrades a database made by the previous version', async () => {
+    const driver = nodeDriver();
+    await driver.exec(`${MIGRATIONS[0]} PRAGMA user_version = 1;`);
+    const store = createLocalStore(driver);
+    expect(await store.read('SELECT * FROM raw_messages')).toEqual([]);
+  });
+
+  it('tidies names written in capitals', () => {
+    expect(tidyName('ALINE UMUTONI')).toBe('Aline Umutoni');
+    expect(tidyName('MTN RWANDA LTD')).toBe('MTN Rwanda LTD');
+    expect(tidyName('Simba Supermarket')).toBe('Simba Supermarket');
+    expect(tidyName('NETFLIX.COM')).toBe('Netflix.com');
+    expect(tidyName(undefined)).toBe('');
+  });
+});
+
+describe('recording received messages', () => {
+  const BK_EN =
+    'TRANSFER - EKASH Beneficiary: Aline Umutoni Credited account: 0788123456 Debited account: 100000005521 Amount:RWF 2000.00 Transaction Charge:RWF 20 Event #:FTCM26353AAAAAA1 Status: COMPLETED Date: 2026-11-18 21:16:15.212 Channel:MOBILE Available Balance:RWF 1,237,980 For enquiry call BK:250788143000/4455';
+  const BK_FR =
+    'Cher/Chère MUTONI KEZA, votre compte ********5521 a été débité de RWF2,000. Réf : FTCM26353AAAAAA1 le 18-11-2026 21:16:16. Description de la transaction : EKASH P2P-NEW APP. Frais de transaction : RWF20. Frais de notification : RWF0. Solde disponible : RWF1,237,980. Pour toute demande d information, appelez BK : 250788143000';
+  const sent = (name: string, time: string, balance: string) =>
+    `*165*S*1500 RWF transferred to ${name} (250788123456) at 2026-11-18 ${time} .Fee: 100RWF.Balance: ${balance}RWF.Dial *182*1*3# and send money abroad *EN#`;
+
+  const ready = async () => {
+    const d = await device();
+    await d.sync.sync();
+    const receive = (text: string) =>
+      recordReceived(d, { text, source: 'shortcut', receivedAt: new Date('2026-11-18T19:17:00Z') });
+    return { ...d, receive };
+  };
+
+  it("records BK's two alerts for one transfer once, with the name, whichever comes first", async () => {
+    for (const [first, second] of [
+      [BK_EN, BK_FR],
+      [BK_FR, BK_EN],
+    ] as const) {
+      const d = await ready();
+      const before = (await d.accounts.total()).amount;
+      const one = await d.receive(first);
+      const two = await d.receive(second);
+      expect(one.result).toBe('added');
+      expect(two).toEqual({ result: 'merged', id: one.result === 'added' ? one.id : '' });
+      const [item] = await d.transactions.list({ q: 'Aline', directions: ['out'] });
+      expect(item!.txn).toMatchObject({ source: 'shortcut', status: 'confirmed', amount: 2_000, fee: 20 });
+      expect((await d.accounts.total()).amount).toBe(before - 2_020);
+    }
+  });
+
+  it('records equal amounts to two people on the same day as two payments', async () => {
+    const d = await ready();
+    expect((await d.receive(sent('Jean MUGABO', '09:53:06', '410800'))).result).toBe('added');
+    expect((await d.receive(sent('Alexis KEZA', '19:34:12', '409200'))).result).toBe('added');
+    expect((await d.accounts.get(MOMO))!.balance).toBe(412_400 - 3_200);
+  });
+
+  it('does not record the same message twice', async () => {
+    const d = await ready();
+    await d.receive(sent('Jean MUGABO', '09:53:06', '410800'));
+    expect((await d.receive(sent('Jean MUGABO', '09:53:06', '410800'))).result).toBe('merged');
+    expect((await d.accounts.get(MOMO))!.balance).toBe(412_400 - 1_600);
+  });
+
+  it('holds a payment that may already have been added by hand, without counting it', async () => {
+    const d = await ready();
+    await d.transactions.create({ account_id: MOMO, kind: 'out', amount: 1_500, occurred_at: '2026-11-18T08:00:00Z' });
+    expect((await d.receive(sent('Jean MUGABO', '09:53:06', '410800'))).result).toBe('review');
+    expect((await d.accounts.get(MOMO))!.balance).toBe(412_400 - 1_500);
+  });
+
+  it('waits for a check when the layout or the account is unknown, and ignores the rest', async () => {
+    const d = await ready();
+    const unknown = 'SACCO: you paid RWF 5,000 to Umoja Shop on 18/11/2026 10:00. Ref: SC12345678';
+    expect((await d.receive(unknown)).result).toBe('waiting');
+    expect((await d.receive(BK_EN.replace('5521 ', '9999 ').replace('BK:', 'us:'))).result).not.toBe('ignored');
+    expect((await d.receive("Y'ello! Need a loan? Get up to 50,000 RWF today.")).result).toBe('ignored');
+    expect((await d.receive('Can you send me 5000 RWF?')).result).toBe('ignored');
+    expect((await d.receive('Your code is 123456')).result).toBe('ignored');
+  });
+});
+
+describe('moving money between own accounts', () => {
+  const at = '2026-11-18 21:16';
+  // The seeded MoMo account ends in 214 and the BK account in 5521.
+  const outEn = (phone = '0788123214', name = 'Mutoni Keza') =>
+    `TRANSFER - EKASH Beneficiary: ${name} Credited account: ${phone} Debited account: 100000005521 Amount:RWF 2000.00 Transaction Charge:RWF 20 Event #:FTCM26353AAAAAA1 Status: COMPLETED Date: ${at}:15.212 Channel:MOBILE Available Balance:RWF 1,237,980 For enquiry call BK:250788143000/4455`;
+  const outFr =
+    'Cher/Chère MUTONI KEZA, votre compte ********5521 a été débité de RWF2,000. Réf : FTCM26353AAAAAA1 le 18-11-2026 21:16:16. Description de la transaction : EKASH P2P-NEW APP. Frais de transaction : RWF20. Frais de notification : RWF0. Solde disponible : RWF1,237,980. Pour toute demande d information, appelez BK : 250788143000';
+  const into = (account = 'XXXXXXXXX521', name = 'MUTONI KEZA', time = `${at}:33`) =>
+    `You have received 2000 RWF from ${name} (*********915) on your mobile money account at ${time}. Message from Sender:${name},AcctId:${account},FSP:Bank of Kigali. Your new balance:414400 RWF. Financial Transaction Id: 32600000006`;
+
+  const ready = async () => {
+    const d = await device();
+    await d.sync.sync();
+    const before = { totals: await d.transactions.totals(), total: (await d.accounts.total()).amount };
+    const receive = (text: string) =>
+      recordReceived(d, { text, source: 'shortcut', receivedAt: new Date('2026-11-18T19:17:00Z') });
+    const transfers = async () => (await d.transactions.list({ directions: ['transfer'], from: '2026-11-18' })).length;
+    return { ...d, before, receive, transfers };
+  };
+  const orders = (xs: string[]): string[][] =>
+    xs.length < 2 ? [xs] : xs.flatMap((x, i) => orders(xs.filter((_, j) => j !== i)).map((rest) => [x, ...rest]));
+
+  it('becomes one transfer, not spending and income, in whatever order the messages arrive', async () => {
+    for (const messages of [...orders([outEn(), outFr, into()]), ...orders([outEn(), into()])]) {
+      const d = await ready();
+      for (const m of messages) expect((await d.receive(m)).result).not.toBe('waiting');
+      expect(await d.transfers()).toBe(1);
+      const now = await d.transactions.totals();
+      expect([now.income, now.spending]).toEqual([d.before.totals.income, d.before.totals.spending]);
+      // Both balances moved, and only the fee is gone.
+      expect((await d.accounts.get(MOMO))!.balance).toBe(412_400 + 2_000);
+      expect((await d.accounts.get(BK))!.balance).toBe(1_240_000 - 2_020);
+      expect((await d.accounts.total()).amount).toBe(d.before.total - 20);
+    }
+  });
+
+  it('syncs as one transfer, and separating it syncs too', async () => {
+    const d = await ready();
+    await d.receive(outEn());
+    await d.sync.sync();
+    await d.receive(into());
+    await d.sync.sync();
+    expect(d.sync.status.rejected).toBe(0);
+    const other = await device();
+    await other.sync.sync();
+    const [item] = await other.transactions.list({ directions: ['transfer'], from: '2026-11-18' });
+    expect([item!.transfer!.from!.id, item!.transfer!.to!.id]).toEqual([BK, MOMO]);
+    expect(await localBalances(other)).toEqual(await serverBalances(d.api));
+
+    const balances = await localBalances(d);
+    await d.transactions.separateTransfer(item!.txn.transfer_group_id!);
+    await d.sync.sync();
+    await other.sync.sync();
+    expect(await other.transactions.list({ directions: ['transfer'], from: '2026-11-18' })).toEqual([]);
+    expect(await localBalances(d)).toEqual(balances);
+    expect(await localBalances(other)).toEqual(balances);
+    expect((await other.transactions.totals()).spending).toBe(d.before.totals.spending + 2_020);
+  });
+
+  it('shows both messages on the transfer', async () => {
+    const d = await ready();
+    await d.receive(outEn());
+    await d.receive(into());
+    const [item] = await d.transactions.list({ directions: ['transfer'], from: '2026-11-18' });
+    const text = await d.transactions.messageText([item!.transfer!.out.id, item!.transfer!.in.id]);
+    expect(text).toContain('TRANSFER - EKASH');
+    expect(text).toContain('You have received');
+  });
+
+  it('keeps equal amounts apart when they are different payments', async () => {
+    for (const [out, inn] of [
+      // Sent to someone else's phone.
+      [outEn('0788999888', 'Jean Mugabo'), into('XXXXXXXXX777', 'GRACE UWASE')],
+      [outEn('0788999888'), into()],
+      // Received from someone else's bank account.
+      [outEn(), into('XXXXXXXXX777')],
+      // The same day, hours apart.
+      [outEn(), into(undefined, undefined, '2026-11-18 23:40:00')],
+    ] as const) {
+      const d = await ready();
+      await d.receive(out);
+      await d.receive(inn);
+      expect(await d.transfers()).toBe(0);
+      expect((await d.transactions.totals()).spending).toBe(d.before.totals.spending + 2_020);
+    }
+  });
+
+  it('goes by the name when an account has no digits saved, but only within minutes', async () => {
+    const plain = into().replace(/,AcctId:.*?FSP:Bank of Kigali/, '');
+    for (const [message, linked] of [
+      [plain, 1],
+      [plain.replace(`${at}:33`, '2026-11-18 21:40:00'), 0],
+      [plain.replaceAll('MUTONI KEZA', 'GRACE UWASE'), 0],
+    ] as const) {
+      const d = await ready();
+      await d.accounts.update(MOMO, { number_last: undefined });
+      await d.receive(outEn());
+      await d.receive(message);
+      expect(await d.transfers()).toBe(linked);
+    }
+  });
+
+  it("holds a bank's own-wallet alert until the wallet's message arrives, then links them", async () => {
+    const d = await ready();
+    const toWallet =
+      'BK: RWF 2,000 transferred from ****5521 to MTN MoMo 0788****214 on 18-Nov-2026 21:16. Ref: FT26316MM09. Fee: RWF 20. Avail. Bal: RWF 1,237,980.';
+    expect((await d.receive(toWallet)).result).toBe('waiting');
+    await d.receive(into());
+    expect((await d.receive(toWallet)).result).toBe('added');
+    expect(await d.transfers()).toBe(1);
+    // The same alert again changes nothing.
+    expect((await d.receive(toWallet)).result).toBe('merged');
+    expect((await d.accounts.get(BK))!.balance).toBe(1_240_000 - 2_020);
   });
 });
 

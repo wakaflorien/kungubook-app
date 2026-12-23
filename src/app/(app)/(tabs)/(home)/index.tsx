@@ -3,12 +3,14 @@ import { ActionSheetIOS, Alert, Platform, Pressable, View } from 'react-native';
 import { env } from '../../../../config/env';
 import { accountSubtitle, accountTile } from '../../../../features/accounts/meta';
 import { useAccounts } from '../../../../features/accounts/useAccounts';
+import { useCapture } from '../../../../features/capture/useCapture';
+import { useWaitingMessages } from '../../../../features/capture/useMessageInbox';
 import { SyncBanner } from '../../../../features/sync/SyncBanner';
 import { TransactionRow } from '../../../../features/transactions/TransactionRow';
 import { useTransactions } from '../../../../features/transactions/useTransactions';
 import { greetingName, useSession } from '../../../../state/session';
 import { useTheme } from '../../../../theme';
-import { Amount, Button, Card, EmptyState, Icon, ListRow, Screen, SectionHeader, Text } from '../../../../ui';
+import { Amount, Banner, Button, Card, EmptyState, Icon, ListRow, Screen, SectionHeader, Text } from '../../../../ui';
 import { HeaderActions } from '../../../../ui/nativeHeader';
 
 function greeting(now = new Date()) {
@@ -139,6 +141,28 @@ function Recent() {
   );
 }
 
+/** Received messages the app wouldn't record by itself. Opens them one at a time on "Check details". */
+function WaitingMessages() {
+  const router = useRouter();
+  const waiting = useWaitingMessages((s) => s.waiting);
+  const first = waiting[0];
+  if (!first) return null;
+  return (
+    <Banner
+      tone="warn"
+      title={waiting.length === 1 ? 'Check a payment message' : `Check ${waiting.length} payment messages`}
+      body="We weren't sure enough to record it."
+      action={{
+        label: 'Check',
+        onPress: () => {
+          useCapture.setState({ read: first, draft: null });
+          router.push('/transactions/new?capture=1');
+        },
+      }}
+    />
+  );
+}
+
 function HeroSkeleton() {
   const t = useTheme();
   return (
@@ -177,6 +201,7 @@ export default function HomeScreen() {
         {greeting()} · {longDate()}
       </Text>
       <SyncBanner />
+      <WaitingMessages />
       {isPending ? (
         <>
           <HeroSkeleton />

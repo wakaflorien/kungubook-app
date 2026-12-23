@@ -25,12 +25,11 @@ const OUT_WORDS = /\b(paid|debited|sent|withdrawn|withdrawal|purchase|transferre
 export function parseGeneric(text: string, opts: ParseOptions = {}): ParsedTxn | null {
   const norm = normalizeMessage(text);
   // Prefer an amount written with a currency; otherwise take the first number that looks like money.
-  let amountMatch: RegExpExecArray | null = null;
-  for (const m of norm.matchAll(new RegExp(AMOUNT.source, 'gi'))) {
-    if (m.groups?.amountc1 || m.groups?.amountc2) {
-      amountMatch = m;
-      break;
-    }
+  // Not `matchAll`: on the phone (Hermes) its matches come without their named groups.
+  const amounts = new RegExp(AMOUNT.source, 'gi');
+  let amountMatch = amounts.exec(norm);
+  while (amountMatch && !amountMatch.groups?.amountc1 && !amountMatch.groups?.amountc2) {
+    amountMatch = amounts.exec(norm);
   }
   if (!amountMatch) return null;
   const g = amountMatch.groups!;
@@ -59,10 +58,11 @@ export function parseGeneric(text: string, opts: ParseOptions = {}): ParsedTxn |
     source_hash: sourceHash(norm),
   };
 
-  const party = /\b(?:from|to|at)\s+([A-Za-z][A-Za-z0-9 .&'+-]{1,40}?)(?=\s+(?:on|at|ref|via|for)\b|\s*[.,(]|$)/i.exec(
-    norm,
-  )?.[1];
-  if (party && !/^(RWF|FRW|USD|your)\b/i.test(party)) parsed.counterparty_text = party.trim();
+  const party =
+    /\b(?:from|to|at)\s+(?!(?:RWF|FRW|USD|your)\b)([A-Za-z][A-Za-z0-9 .&'+-]{1,40}?)(?=\s+(?:on|at|ref|via|for)\b|\s*[.,(]|$)/i.exec(
+      norm,
+    )?.[1];
+  if (party) parsed.counterparty_text = party.trim();
   const phone = normalizePhone(/(\+?\b(?:250)?0?7\d{8})\b/.exec(norm)?.[1]);
   if (phone) parsed.counterparty_phone = phone;
   const ref =

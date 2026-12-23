@@ -1,4 +1,5 @@
 import { Stack } from 'expo-router';
+import { useMessageInbox } from '../../features/capture/useMessageInbox';
 import { useTheme } from '../../theme';
 import { nativeHeaderOptions } from '../../ui/nativeHeader';
 
@@ -8,6 +9,7 @@ const SHEET_DETENTS = [0.6, 0.94];
 /** The signed-in, unlocked app: native tabs, sheets and sub-pages with native headers. */
 export default function AppLayout() {
   const t = useTheme();
+  useMessageInbox();
   return (
     <Stack screenOptions={nativeHeaderOptions(t)}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -37,6 +39,7 @@ export default function AppLayout() {
         }}
       />
       <Stack.Screen name="transactions/new" options={{ presentation: 'modal', headerTransparent: false }} />
+      <Stack.Screen name="capture/compare" options={{ presentation: 'modal', headerTransparent: false }} />
       <Stack.Screen name="transactions/[id]/split" options={{ presentation: 'modal', headerTransparent: false }} />
       <Stack.Screen name="accounts/index" options={nativeHeaderOptions(t, { large: true })} />
       <Stack.Screen name="accounts/new" options={{ presentation: 'modal', headerTransparent: false }} />

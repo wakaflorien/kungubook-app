@@ -25,6 +25,9 @@ export interface ParsedTxn {
   counterparty_text?: string;
   /** E.164, only when the message shows the full number. */
   counterparty_phone?: string;
+  /** Last digits of the other side's phone or account number, to spot a move between the user's own accounts. */
+  other_phone?: string;
+  other_account?: string;
   reference?: string;
   balance_after?: number;
   /** Last digits of the user's own account or card, to pick the account. */
@@ -52,7 +55,7 @@ export interface Template {
   name: string;
   version: number;
   kind: 'in' | 'out';
-  /** Regex source with `{amount}`, `{fee}`, `{bal}`, `{date}`, `{party}`, `{phone}`, `{ref}`, `{last}`, `{code}` slots. */
+  /** Regex source with `{amount}`, `{fee}`, `{fee2}`, `{bal}`, `{date}`, `{party}`, `{phone}`, `{ref}`, `{last}`, `{other}`, `{code}` slots. */
   pattern: string;
   hint?: ParsedHint;
   /** Fixed counterparty when the message doesn't name one (airtime). */

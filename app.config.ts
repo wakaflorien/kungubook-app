@@ -57,6 +57,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   web: { favicon: './assets/favicon.png' },
   plugins: [
     'expo-router',
+    './plugins/withRecordMessageIntent',
     'expo-font',
     [
       'expo-splash-screen',

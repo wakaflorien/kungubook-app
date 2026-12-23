@@ -1,7 +1,7 @@
 export { Amount } from './Amount';
 export type { AmountKind, AmountProps } from './Amount';
 export { AppBar } from './AppBar';
-export { Badge, SourceTag } from './Badge';
+export { Badge, SourceTag, sourceLabel } from './Badge';
 export type { BadgeTone, SourceKind } from './Badge';
 export { Button } from './Button';
 export type { ButtonProps, ButtonVariant } from './Button';

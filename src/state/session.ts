@@ -3,6 +3,7 @@ import type { Session } from '../api';
 import { api, apiEvents, auth, cache, kv, pinLock, queryClient, tokenStore } from '../config/api';
 import { resetLocalData } from '../config/data';
 import { initialStatus, type AppStatus } from '../lib/security/auto-lock';
+import { clearInbox } from '../features/capture/inbox';
 import { getJson, setJson } from '../lib/storage';
 import { registerDevice } from '../platform/push';
 
@@ -128,6 +129,7 @@ export const useSession = create<SessionState>()((set, get) => ({
     await Promise.all([pinLock.clear(), cache.wipe(), ...Object.values(KEYS).map((k) => kv.deleteItem(k))]);
     // The database file is gone; the next read re-creates it and the next sign-in downloads everything again.
     resetLocalData();
+    clearInbox();
     queryClient.clear();
     set({ status: 'signedOut', profile: null, step: 'profile', mode: 'new', biometricsEnabled: false });
   },
