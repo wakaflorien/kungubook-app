@@ -81,19 +81,17 @@ export default function AddSheet() {
               router.push('/capture/paste');
             }}
           />
-          {Platform.OS === 'ios' ? (
-            <ListRow
-              title="Record automatically"
-              subtitle="As messages arrive on this iPhone"
-              tile={{ icon: 'bolt' }}
-              divider
-              navigates
-              onPress={() => {
-                router.back();
-                router.push('/capture/automatic');
-              }}
-            />
-          ) : null}
+          <ListRow
+            title="Record automatically"
+            subtitle={`As messages arrive on this ${Platform.OS === 'ios' ? 'iPhone' : 'phone'}`}
+            tile={{ icon: 'bolt' }}
+            divider
+            navigates
+            onPress={() => {
+              router.back();
+              router.push('/capture/automatic');
+            }}
+          />
           {SHOW_SOON ? (
             <>
               <ListRow

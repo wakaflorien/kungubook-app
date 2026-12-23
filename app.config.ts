@@ -47,6 +47,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: 'app.kungubook.mobile',
+    // Money data and waiting messages stay out of Google's cloud backup. Signing in downloads everything again.
+    allowBackup: false,
     adaptiveIcon: {
       backgroundColor: '#047857',
       foregroundImage: './assets/android-icon-foreground.png',
@@ -58,6 +60,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     'expo-router',
     './plugins/withRecordMessageIntent',
+    './plugins/withPaymentSmsReceiver',
     'expo-font',
     [
       'expo-splash-screen',
