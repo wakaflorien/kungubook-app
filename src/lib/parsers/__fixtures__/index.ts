@@ -953,6 +953,18 @@ export const genericFixtures: Fixture[] = [
     },
   },
   {
+    name: 'debit that names the account before the shop',
+    text: 'Dear customer, RWF 7,500 was debited from your account at KIGALI SHOP. Thank you.',
+    expect: {
+      parser: 'generic@1',
+      provider: 'other',
+      kind: 'out',
+      amount: 7_500,
+      counterparty_text: 'KIGALI SHOP',
+      confidence: 0.6,
+    },
+  },
+  {
     name: 'incoming payment in dollars',
     text: 'Payment received: USD 120.00 from UPWORK ESCROW on 2026-11-03 14:00. Ref: UPW99881',
     expect: {
