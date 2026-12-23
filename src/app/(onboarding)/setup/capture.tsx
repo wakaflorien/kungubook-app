@@ -1,12 +1,12 @@
 import { useRouter } from 'expo-router';
-import { Platform, View } from 'react-native';
+import { View } from 'react-native';
 import { stepNumber, useSession } from '../../../state/session';
 import { useTheme } from '../../../theme';
 import { Button, Card, FlowScreen, ListRow, Text, Tile } from '../../../ui';
 
 /**
- * Step 5 of 6 · Capture: a tip (App Flow §1). The iPhone automation needs accounts and a signed-in app, so it's
- * set up later from + (screen 24, capture/automatic). Android SMS (24b) isn't built yet.
+ * Step 5 of 6 · Capture: a tip (App Flow §1). Recording automatically needs accounts and a signed-in app, so it's
+ * set up later from + (screens 24 and 24b, capture/automatic).
  */
 export default function Capture() {
   const t = useTheme();
@@ -36,14 +36,12 @@ export default function Capture() {
       </View>
       <Card variant="flush">
         <ListRow title="Paste a message" subtitle="MoMo, Airtel or bank SMS" tile={{ icon: 'content_paste' }} />
-        {Platform.OS === 'ios' ? (
-          <ListRow
-            divider
-            title="Record automatically"
-            subtitle="Set it up from + once you're in"
-            tile={{ icon: 'bolt' }}
-          />
-        ) : null}
+        <ListRow
+          divider
+          title="Record automatically"
+          subtitle="Set it up from + once you're in"
+          tile={{ icon: 'bolt' }}
+        />
         <ListRow divider title="Import a statement" subtitle="CSV, Excel or PDF" tile={{ icon: 'upload_file' }} />
       </Card>
       <Text variant="sub" color="ink2">
