@@ -95,13 +95,13 @@ export const mtnMomo = makeProvider(
       hint: 'sent',
       pattern: String.raw`\*165\*S\*{amount} transferred to {party} \({phone}\) (?:from \S+ )?at {date}\s*\.?\s*Fee was:?\s*{fee}\.\s*New balance:\s*{bal}(?:.*?Transaction Id:\s*{ref})?`,
     },
-    // Real, including when the money comes from a bank.
+    // Real, including when the money comes from a bank: then it shows the end of the sender's account number.
     {
       name: 'received',
       version: 1,
       kind: 'in',
       hint: 'received',
-      pattern: String.raw`You have received {amount} from {party} \({phone}\) on your mobile money account at {date}\..*?new balance:\s*{bal}(?:.*?Transaction Id:\s*{ref})?`,
+      pattern: String.raw`You have received {amount} from {party} \({phone}\) on your mobile money account at {date}\.(?:.*?AcctId:\s*{other},\s*FSP:)?.*?new balance:\s*{bal}(?:.*?Transaction Id:\s*{ref})?`,
     },
   ],
 );

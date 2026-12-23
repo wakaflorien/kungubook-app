@@ -9,6 +9,8 @@ import {
   type Totals,
 } from '../lib/ledger';
 import { bestDuplicate, mergeDuplicate, type DuplicateMatch, type MergeRow } from '../lib/dedupe';
+import { sameTransfer, type TransferSide } from '../lib/dedupe/transfer';
+import { parseMessage } from '../lib/parsers';
 import { newId } from '../lib/id';
 import type { SqlValue } from './driver';
 import type { LocalStore, StoredRow } from './store';
@@ -294,6 +296,69 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     ]);
   }
 
+  /** What `sameTransfer` compares: the row, plus the digits in its message. Only this phone has the message text. */
+  async function transferSide(t: Pick<Txn, 'account_id' | 'occurred_at' | 'counterparty_text'>, text?: string) {
+    const parsed = text ? parseMessage(text) : null;
+    const side: TransferSide = {
+      occurred_at: t.occurred_at,
+      counterparty_text: t.counterparty_text,
+      other_phone: parsed?.other_phone,
+      other_account: parsed?.other_account,
+      account: (await store.getRow<Acct & StoredRow>('accounts', t.account_id)) ?? {},
+    };
+    return side;
+  }
+
+  /** The other half of a move between the user's own accounts, when both came from messages. */
+  async function otherLeg(
+    t: Pick<Txn, 'account_id' | 'kind' | 'amount' | 'currency' | 'occurred_at' | 'counterparty_text'>,
+    text: string,
+  ): Promise<Txn | null> {
+    const at = Date.parse(t.occurred_at);
+    const twoHours = 2 * 3_600_000;
+    const rows = await store.read<{ json: string; text: string | null }>(
+      `SELECT t.json, r.text FROM transactions t LEFT JOIN raw_messages r ON r.txn_id = t.id
+       WHERE t.deleted_at IS NULL AND t.transfer_group_id IS NULL AND t.split_parent_id IS NULL
+         AND t.status = 'confirmed' AND t.kind = ? AND t.account_id != ? AND t.occurred_at BETWEEN ? AND ?
+         AND json_extract(t.json, '$.source_hash') IS NOT NULL`,
+      [
+        t.kind === 'in' ? 'out' : 'in',
+        t.account_id,
+        new Date(at - twoHours).toISOString(),
+        new Date(at + twoHours).toISOString(),
+      ],
+    );
+    const side = await transferSide(t, text);
+    const found: Txn[] = [];
+    for (const r of rows) {
+      const other = parse<Txn>(r.json);
+      if (other.amount !== t.amount || other.currency !== t.currency || other.has_parts) continue;
+      const otherSide = await transferSide(other, r.text ?? undefined);
+      if (t.kind === 'out' ? sameTransfer(side, otherSide) : sameTransfer(otherSide, side)) found.push(other);
+    }
+    const gap = (x: Txn) => Math.abs(Date.parse(x.occurred_at) - at);
+    return found.sort((a, b) => gap(a) - gap(b))[0] ?? null;
+  }
+
+  /** Links a row just read from a message to its other half, if that one is saved. Must run inside `store.write`. */
+  async function linkOtherLeg(t: Txn, text: string): Promise<Txn> {
+    if (t.transfer_group_id || t.has_parts || t.status !== 'confirmed') return t;
+    const other = await otherLeg(t, text);
+    if (!other) return t;
+    const now = store.now();
+    const linked = {
+      transfer_group_id: newId(),
+      // Transfers have no category.
+      category_id: null,
+      updated_at: now,
+      client_updated_at: now,
+    };
+    await save(other, { ...other, ...linked });
+    const after = { ...t, ...linked };
+    await save(t, after);
+    return after;
+  }
+
   async function itemsFor(rows: Txn[]): Promise<TransactionItem[]> {
     const [accts, cats] = await Promise.all([
       store.read<{ json: string }>('SELECT json FROM accounts'),
@@ -453,11 +518,29 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     /** Saves a transaction read from a message, and keeps the message text on this phone. */
     async createFromMessage(d: TransactionDraft, message: MessageCapture) {
       const row = await newRow(d, capturedFields(message));
-      await store.write(async () => {
+      return store.write(async () => {
         await save(null, row, true);
         await saveText(row.id, message.text);
+        return linkOtherLeg(row, message.text);
       });
-      return row;
+    },
+
+    /** Whether the other half of this message's transfer is already saved, so saving it will link the two. */
+    async hasOtherLeg(d: TransactionDraft, text: string) {
+      return !!(await otherLeg(await newRow(d), text));
+    },
+
+    /** Undoes a wrong link: the two legs become an expense and an income again. Balances don't change. */
+    async separateTransfer(groupId: string) {
+      await store.write(async () => {
+        const legs = await store.read<{ json: string }>(
+          'SELECT json FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL',
+          [groupId],
+        );
+        const now = store.now();
+        for (const t of legs.map((r) => parse<Txn>(r.json)))
+          await save(t, { ...t, transfer_group_id: null, updated_at: now, client_updated_at: now });
+      });
     },
 
     /** The saved transaction most like this one, if any (US-12). Checked before saving; the server checks again. */
@@ -510,17 +593,17 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         const after = { ...(kept as unknown as Txn), updated_at: now, client_updated_at: now };
         await save(before, after);
         await saveText(id, message.text);
-        return after;
+        return linkOtherLeg(after, message.text);
       });
     },
 
-    /** The message a transaction was read from, if it was pasted on this phone. */
+    /** The message a transaction was read from, or both for a transfer, if they were read on this phone. */
     async messageText(ids: readonly string[]): Promise<string | null> {
       const rows = await store.read<{ text: string }>(
-        `SELECT text FROM raw_messages WHERE txn_id IN (${ids.map(() => '?').join(', ')}) LIMIT 1`,
+        `SELECT text FROM raw_messages WHERE txn_id IN (${ids.map(() => '?').join(', ')}) ORDER BY created_at, rowid`,
         ids,
       );
-      return rows[0]?.text ?? null;
+      return rows.map((r) => r.text).join('\n\n') || null;
     },
 
     async update(id: string, patch: Partial<TransactionDraft>) {

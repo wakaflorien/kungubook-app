@@ -554,6 +554,122 @@ describe('recording received messages', () => {
   });
 });
 
+describe('moving money between own accounts', () => {
+  const at = '2026-11-18 21:16';
+  // The seeded MoMo account ends in 214 and the BK account in 5521.
+  const outEn = (phone = '0788123214', name = 'Mutoni Keza') =>
+    `TRANSFER - EKASH Beneficiary: ${name} Credited account: ${phone} Debited account: 100000005521 Amount:RWF 2000.00 Transaction Charge:RWF 20 Event #:FTCM26353AAAAAA1 Status: COMPLETED Date: ${at}:15.212 Channel:MOBILE Available Balance:RWF 1,237,980 For enquiry call BK:250788143000/4455`;
+  const outFr =
+    'Cher/Chère MUTONI KEZA, votre compte ********5521 a été débité de RWF2,000. Réf : FTCM26353AAAAAA1 le 18-11-2026 21:16:16. Description de la transaction : EKASH P2P-NEW APP. Frais de transaction : RWF20. Frais de notification : RWF0. Solde disponible : RWF1,237,980. Pour toute demande d information, appelez BK : 250788143000';
+  const into = (account = 'XXXXXXXXX521', name = 'MUTONI KEZA', time = `${at}:33`) =>
+    `You have received 2000 RWF from ${name} (*********915) on your mobile money account at ${time}. Message from Sender:${name},AcctId:${account},FSP:Bank of Kigali. Your new balance:414400 RWF. Financial Transaction Id: 32600000006`;
+
+  const ready = async () => {
+    const d = await device();
+    await d.sync.sync();
+    const before = { totals: await d.transactions.totals(), total: (await d.accounts.total()).amount };
+    const receive = (text: string) =>
+      recordReceived(d, { text, source: 'shortcut', receivedAt: new Date('2026-11-18T19:17:00Z') });
+    const transfers = async () => (await d.transactions.list({ directions: ['transfer'], from: '2026-11-18' })).length;
+    return { ...d, before, receive, transfers };
+  };
+  const orders = (xs: string[]): string[][] =>
+    xs.length < 2 ? [xs] : xs.flatMap((x, i) => orders(xs.filter((_, j) => j !== i)).map((rest) => [x, ...rest]));
+
+  it('becomes one transfer, not spending and income, in whatever order the messages arrive', async () => {
+    for (const messages of [...orders([outEn(), outFr, into()]), ...orders([outEn(), into()])]) {
+      const d = await ready();
+      for (const m of messages) expect((await d.receive(m)).result).not.toBe('waiting');
+      expect(await d.transfers()).toBe(1);
+      const now = await d.transactions.totals();
+      expect([now.income, now.spending]).toEqual([d.before.totals.income, d.before.totals.spending]);
+      // Both balances moved, and only the fee is gone.
+      expect((await d.accounts.get(MOMO))!.balance).toBe(412_400 + 2_000);
+      expect((await d.accounts.get(BK))!.balance).toBe(1_240_000 - 2_020);
+      expect((await d.accounts.total()).amount).toBe(d.before.total - 20);
+    }
+  });
+
+  it('syncs as one transfer, and separating it syncs too', async () => {
+    const d = await ready();
+    await d.receive(outEn());
+    await d.sync.sync();
+    await d.receive(into());
+    await d.sync.sync();
+    expect(d.sync.status.rejected).toBe(0);
+    const other = await device();
+    await other.sync.sync();
+    const [item] = await other.transactions.list({ directions: ['transfer'], from: '2026-11-18' });
+    expect([item!.transfer!.from!.id, item!.transfer!.to!.id]).toEqual([BK, MOMO]);
+    expect(await localBalances(other)).toEqual(await serverBalances(d.api));
+
+    const balances = await localBalances(d);
+    await d.transactions.separateTransfer(item!.txn.transfer_group_id!);
+    await d.sync.sync();
+    await other.sync.sync();
+    expect(await other.transactions.list({ directions: ['transfer'], from: '2026-11-18' })).toEqual([]);
+    expect(await localBalances(d)).toEqual(balances);
+    expect(await localBalances(other)).toEqual(balances);
+    expect((await other.transactions.totals()).spending).toBe(d.before.totals.spending + 2_020);
+  });
+
+  it('shows both messages on the transfer', async () => {
+    const d = await ready();
+    await d.receive(outEn());
+    await d.receive(into());
+    const [item] = await d.transactions.list({ directions: ['transfer'], from: '2026-11-18' });
+    const text = await d.transactions.messageText([item!.transfer!.out.id, item!.transfer!.in.id]);
+    expect(text).toContain('TRANSFER - EKASH');
+    expect(text).toContain('You have received');
+  });
+
+  it('keeps equal amounts apart when they are different payments', async () => {
+    for (const [out, inn] of [
+      // Sent to someone else's phone.
+      [outEn('0788999888', 'Jean Mugabo'), into('XXXXXXXXX777', 'GRACE UWASE')],
+      [outEn('0788999888'), into()],
+      // Received from someone else's bank account.
+      [outEn(), into('XXXXXXXXX777')],
+      // The same day, hours apart.
+      [outEn(), into(undefined, undefined, '2026-11-18 23:40:00')],
+    ] as const) {
+      const d = await ready();
+      await d.receive(out);
+      await d.receive(inn);
+      expect(await d.transfers()).toBe(0);
+      expect((await d.transactions.totals()).spending).toBe(d.before.totals.spending + 2_020);
+    }
+  });
+
+  it('goes by the name when an account has no digits saved, but only within minutes', async () => {
+    const plain = into().replace(/,AcctId:.*?FSP:Bank of Kigali/, '');
+    for (const [message, linked] of [
+      [plain, 1],
+      [plain.replace(`${at}:33`, '2026-11-18 21:40:00'), 0],
+      [plain.replaceAll('MUTONI KEZA', 'GRACE UWASE'), 0],
+    ] as const) {
+      const d = await ready();
+      await d.accounts.update(MOMO, { number_last: undefined });
+      await d.receive(outEn());
+      await d.receive(message);
+      expect(await d.transfers()).toBe(linked);
+    }
+  });
+
+  it("holds a bank's own-wallet alert until the wallet's message arrives, then links them", async () => {
+    const d = await ready();
+    const toWallet =
+      'BK: RWF 2,000 transferred from ****5521 to MTN MoMo 0788****214 on 18-Nov-2026 21:16. Ref: FT26316MM09. Fee: RWF 20. Avail. Bal: RWF 1,237,980.';
+    expect((await d.receive(toWallet)).result).toBe('waiting');
+    await d.receive(into());
+    expect((await d.receive(toWallet)).result).toBe('added');
+    expect(await d.transfers()).toBe(1);
+    // The same alert again changes nothing.
+    expect((await d.receive(toWallet)).result).toBe('merged');
+    expect((await d.accounts.get(BK))!.balance).toBe(1_240_000 - 2_020);
+  });
+});
+
 describe('new accounts', () => {
   it("opens an account on the user's day, not the UTC day", async () => {
     // 01:13 on 23 December in Kigali is still 22 December in UTC.

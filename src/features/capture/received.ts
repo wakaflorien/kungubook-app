@@ -42,8 +42,6 @@ export async function recordReceived(repos: Repos, m: ReceivedMessage): Promise<
     return { result: 'ignored' };
   }
   const account = matchAccount(parsed, await repos.accounts.list());
-  // Money moving between the user's own accounts isn't spending, so they choose the other account.
-  if (parsed.transfer_hint) return { result: 'waiting', read };
   if (parsed.confidence < SURE || !account || account.currency !== parsed.currency) return { result: 'waiting', read };
 
   const draft: TransactionDraft = {
@@ -61,6 +59,9 @@ export async function recordReceived(repos: Repos, m: ReceivedMessage): Promise<
     const kept = await repos.transactions.mergeMessage(match.existing.id, draft, capture);
     return { result: 'merged', id: kept.id };
   }
+  // Money moving between the user's own accounts isn't spending. Saving it links it to the other account's message;
+  // until that one arrives it waits (the inbox is read again every few seconds).
+  if (parsed.transfer_hint && !(await repos.transactions.hasOtherLeg(draft, text))) return { result: 'waiting', read };
   // Two messages with different references are two payments, even for the same amount on the same day.
   const review = !!match && !match.existing.source_hash;
   const saved = await repos.transactions.createFromMessage(

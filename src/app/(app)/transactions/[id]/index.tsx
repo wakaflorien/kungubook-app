@@ -7,6 +7,7 @@ import {
   useMessageText,
   useRemoveTransaction,
   useRestoreTransaction,
+  useSeparateTransfer,
   useTransaction,
 } from '../../../../features/transactions/useTransactions';
 import { formatMoney } from '../../../../lib/money';
@@ -74,6 +75,7 @@ export default function TransactionDetail() {
   const remove = useRemoveTransaction();
   const restore = useRestoreTransaction();
   const confirm = useConfirmTransaction();
+  const separate = useSeparateTransfer();
   const { data: message } = useMessageText(item?.transfer ? [item.transfer.out.id, item.transfer.in.id] : [id]);
 
   if (!item) {
@@ -115,6 +117,16 @@ export default function TransactionDetail() {
     });
   };
 
+  // Only a transfer the app linked from two messages can be separated; one added by hand was never two payments.
+  const linked = !!item.transfer?.out.source_hash && !!item.transfer.in.source_hash;
+  const separateNow = () => {
+    void separate.mutateAsync(txn.transfer_group_id!).then(() => {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.back();
+      showSnackbar({ message: 'Saved as two payments' });
+    });
+  };
+
   // Screen 71 · Actions. "Move to a project" (v1.1) and "Create a rule" (M3) arrive later.
   const openActions = () => {
     const copy = () =>
@@ -122,24 +134,32 @@ export default function TransactionDetail() {
         `/transactions/new?copy=${item.transfer ? item.transfer.out.id : txn.id}&kind=${item.transfer ? 'transfer' : txn.kind}`,
       );
     if (Platform.OS === 'ios') {
+      const actions = [
+        { label: 'Copy as new transaction', run: copy },
+        ...(linked ? [{ label: 'Not a transfer', run: separateNow }] : []),
+        { label: item.transfer ? 'Delete transfer' : 'Delete transaction', run: deleteNow },
+      ];
       ActionSheetIOS.showActionSheetWithOptions(
         {
           title: itemTitle(item),
-          options: ['Copy as new transaction', item.transfer ? 'Delete transfer' : 'Delete transaction', 'Cancel'],
-          destructiveButtonIndex: 1,
-          cancelButtonIndex: 2,
+          options: [...actions.map((a) => a.label), 'Cancel'],
+          destructiveButtonIndex: actions.length - 1,
+          cancelButtonIndex: actions.length,
         },
-        (i) => {
-          if (i === 0) copy();
-          if (i === 1) deleteNow();
-        },
+        (i) => actions[i]?.run(),
       );
     } else {
-      Alert.alert(itemTitle(item), undefined, [
-        { text: 'Copy as new', onPress: copy },
-        { text: 'Delete', style: 'destructive', onPress: deleteNow },
-        { text: 'Cancel', style: 'cancel' },
-      ]);
+      Alert.alert(
+        itemTitle(item),
+        undefined,
+        [
+          // Android shows three buttons at most; its Back button cancels.
+          linked ? { text: 'Not a transfer', onPress: separateNow } : { text: 'Cancel', style: 'cancel' },
+          { text: 'Copy as new', onPress: copy },
+          { text: 'Delete', style: 'destructive', onPress: deleteNow },
+        ],
+        { cancelable: true },
+      );
     }
   };
 

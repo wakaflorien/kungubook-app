@@ -101,5 +101,7 @@ export const useUpdateTransfer = () =>
   useLocalMutation(({ group, draft }: { group: string; draft: TransferDraft }) =>
     repos.transactions.updateTransfer(group, draft),
   );
+export const useSeparateTransfer = () =>
+  useLocalMutation((group: string) => repos.transactions.separateTransfer(group));
 export const useSplit = () =>
   useLocalMutation(({ id, parts }: { id: string; parts: SplitPart[] }) => repos.transactions.split(id, parts));

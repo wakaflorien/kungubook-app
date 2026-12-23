@@ -35,6 +35,8 @@ const SLOTS: Record<string, string> = {
   phone: String.raw`(?<phone>\+?[\d*•xX]{6,15})`,
   ref: String.raw`(?<ref>[A-Z0-9][A-Z0-9-]{4,23})`,
   last: String.raw`[*•xX]*(?<last>\d{3,4})`,
+  /** Last digits of the other side's account number. */
+  other: String.raw`[*•xX\d]*?(?<other>\d{3,4})(?!\d)`,
   code: String.raw`(?<code>\d{3,8})`,
 };
 
@@ -97,6 +99,15 @@ export function normalizePhone(raw: string | undefined): string | undefined {
   return undefined;
 }
 
+/** The digits a message shows at the end of a phone (`0788****214` → `214`) or, for a long unmasked number, an account. */
+function otherDigits(raw: string | undefined): Pick<ParsedTxn, 'other_phone' | 'other_account'> {
+  const last = /\d{3,}$/.exec(raw ?? '')?.[0];
+  if (!raw || !last) return {};
+  if (/^(?:\+?250|0)?7/.test(raw)) return { other_phone: last };
+  // "*********915" doesn't say what kind of number it is.
+  return /[*•x]/i.test(raw) || last.length < 9 ? {} : { other_account: last };
+}
+
 export function canonicalCurrency(code: string | undefined): string | undefined {
   if (!code) return undefined;
   const c = code.toUpperCase();
@@ -144,6 +155,7 @@ export function buildParsed(
   if (party) parsed.counterparty_text = party;
   const phone = normalizePhone(g.phone);
   if (phone) parsed.counterparty_phone = phone;
+  Object.assign(parsed, g.other ? { other_account: g.other } : otherDigits(g.phone));
   if (g.ref) parsed.reference = g.ref;
   const bal = minor('bal');
   if (bal !== undefined) parsed.balance_after = bal;

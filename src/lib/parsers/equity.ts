@@ -35,7 +35,7 @@ export const equity = makeProvider(
       kind: 'out',
       hint: 'sent',
       transfer_hint: true,
-      pattern: String.raw`{amount} has been successfully sent from ${ACCOUNT} to [\d*•xX]{4,}\s*\.\s*Ref\.\s*{ref} on {date} CAT\.\s*Charges\s*{fee}`,
+      pattern: String.raw`{amount} has been successfully sent from ${ACCOUNT} to {other}\s*\.\s*Ref\.\s*{ref} on {date} CAT\.\s*Charges\s*{fee}`,
     },
     {
       name: 'card_auth',
