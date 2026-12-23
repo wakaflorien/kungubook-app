@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useAccounts } from '../../../features/accounts/useAccounts';
+import { finishMessage } from '../../../features/capture/useMessageInbox';
 import { messageCapture, tidyName, useCapture, type ReadMessage } from '../../../features/capture/useCapture';
 import {
   useCategories,
@@ -269,6 +270,7 @@ function QuickAddForm({
             return;
           }
           const saved = await createFromMessage.mutateAsync({ draft, message: capture });
+          finishMessage();
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           router.dismissAll();
           router.push(`/transactions/${saved.id}`);
@@ -299,7 +301,17 @@ function QuickAddForm({
             label={editing ? 'Save changes' : `Save ${KIND_LABEL[f.kind].toLowerCase()}`}
             onPress={() => void save()}
           />
-          {message ? <Button block variant="ghost" label="Discard" onPress={() => router.dismissAll()} /> : null}
+          {message ? (
+            <Button
+              block
+              variant="ghost"
+              label="Discard"
+              onPress={() => {
+                finishMessage();
+                router.dismissAll();
+              }}
+            />
+          ) : null}
         </>
       }
     >

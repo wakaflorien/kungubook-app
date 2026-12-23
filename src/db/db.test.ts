@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHandlers, createMockDb, createMockServer, kezaOf, seed, type MockDb } from '../../mocks/node';
 import { createApiClient, memoryTokenStore, unwrap } from '../api';
 import { createAuthService } from '../lib/auth/auth-service';
+import { recordReceived } from '../features/capture/received';
 import { messageCapture, tidyName } from '../features/capture/useCapture';
 import { matchAccount, parseMessage } from '../lib/parsers';
 import { MIGRATIONS } from './driver';
@@ -485,6 +486,71 @@ describe('pasting a message', () => {
     expect(tidyName('Simba Supermarket')).toBe('Simba Supermarket');
     expect(tidyName('NETFLIX.COM')).toBe('Netflix.com');
     expect(tidyName(undefined)).toBe('');
+  });
+});
+
+describe('recording received messages', () => {
+  const BK_EN =
+    'TRANSFER - EKASH Beneficiary: Aline Umutoni Credited account: 0788123456 Debited account: 100000005521 Amount:RWF 2000.00 Transaction Charge:RWF 20 Event #:FTCM26353AAAAAA1 Status: COMPLETED Date: 2026-11-18 21:16:15.212 Channel:MOBILE Available Balance:RWF 1,237,980 For enquiry call BK:250788143000/4455';
+  const BK_FR =
+    'Cher/Chère MUTONI KEZA, votre compte ********5521 a été débité de RWF2,000. Réf : FTCM26353AAAAAA1 le 18-11-2026 21:16:16. Description de la transaction : EKASH P2P-NEW APP. Frais de transaction : RWF20. Frais de notification : RWF0. Solde disponible : RWF1,237,980. Pour toute demande d information, appelez BK : 250788143000';
+  const sent = (name: string, time: string, balance: string) =>
+    `*165*S*1500 RWF transferred to ${name} (250788123456) at 2026-11-18 ${time} .Fee: 100RWF.Balance: ${balance}RWF.Dial *182*1*3# and send money abroad *EN#`;
+
+  const ready = async () => {
+    const d = await device();
+    await d.sync.sync();
+    const receive = (text: string) =>
+      recordReceived(d, { text, source: 'shortcut', receivedAt: new Date('2026-11-18T19:17:00Z') });
+    return { ...d, receive };
+  };
+
+  it("records BK's two alerts for one transfer once, with the name, whichever comes first", async () => {
+    for (const [first, second] of [
+      [BK_EN, BK_FR],
+      [BK_FR, BK_EN],
+    ] as const) {
+      const d = await ready();
+      const before = (await d.accounts.total()).amount;
+      const one = await d.receive(first);
+      const two = await d.receive(second);
+      expect(one.result).toBe('added');
+      expect(two).toEqual({ result: 'merged', id: one.result === 'added' ? one.id : '' });
+      const [item] = await d.transactions.list({ q: 'Aline', directions: ['out'] });
+      expect(item!.txn).toMatchObject({ source: 'shortcut', status: 'confirmed', amount: 2_000, fee: 20 });
+      expect((await d.accounts.total()).amount).toBe(before - 2_020);
+    }
+  });
+
+  it('records equal amounts to two people on the same day as two payments', async () => {
+    const d = await ready();
+    expect((await d.receive(sent('Jean MUGABO', '09:53:06', '410800'))).result).toBe('added');
+    expect((await d.receive(sent('Alexis KEZA', '19:34:12', '409200'))).result).toBe('added');
+    expect((await d.accounts.get(MOMO))!.balance).toBe(412_400 - 3_200);
+  });
+
+  it('does not record the same message twice', async () => {
+    const d = await ready();
+    await d.receive(sent('Jean MUGABO', '09:53:06', '410800'));
+    expect((await d.receive(sent('Jean MUGABO', '09:53:06', '410800'))).result).toBe('merged');
+    expect((await d.accounts.get(MOMO))!.balance).toBe(412_400 - 1_600);
+  });
+
+  it('holds a payment that may already have been added by hand, without counting it', async () => {
+    const d = await ready();
+    await d.transactions.create({ account_id: MOMO, kind: 'out', amount: 1_500, occurred_at: '2026-11-18T08:00:00Z' });
+    expect((await d.receive(sent('Jean MUGABO', '09:53:06', '410800'))).result).toBe('review');
+    expect((await d.accounts.get(MOMO))!.balance).toBe(412_400 - 1_500);
+  });
+
+  it('waits for a check when the layout or the account is unknown, and ignores the rest', async () => {
+    const d = await ready();
+    const unknown = 'SACCO: you paid RWF 5,000 to Umoja Shop on 18/11/2026 10:00. Ref: SC12345678';
+    expect((await d.receive(unknown)).result).toBe('waiting');
+    expect((await d.receive(BK_EN.replace('5521 ', '9999 ').replace('BK:', 'us:'))).result).not.toBe('ignored');
+    expect((await d.receive("Y'ello! Need a loan? Get up to 50,000 RWF today.")).result).toBe('ignored');
+    expect((await d.receive('Can you send me 5000 RWF?')).result).toBe('ignored');
+    expect((await d.receive('Your code is 123456')).result).toBe('ignored');
   });
 });
 

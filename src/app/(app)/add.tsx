@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { env } from '../../config/env';
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { useTheme, type ColorName } from '../../theme';
 import { Card, Icon, ListRow, Sheet, Text } from '../../ui';
 
@@ -81,6 +81,19 @@ export default function AddSheet() {
               router.push('/capture/paste');
             }}
           />
+          {Platform.OS === 'ios' ? (
+            <ListRow
+              title="Record automatically"
+              subtitle="As messages arrive on this iPhone"
+              tile={{ icon: 'bolt' }}
+              divider
+              navigates
+              onPress={() => {
+                router.back();
+                router.push('/capture/automatic');
+              }}
+            />
+          ) : null}
           {SHOW_SOON ? (
             <>
               <ListRow

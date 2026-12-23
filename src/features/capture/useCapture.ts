@@ -5,6 +5,10 @@ import type { ParsedTxn } from '../../lib/parsers';
 export interface ReadMessage {
   text: string;
   parsed: ParsedTxn;
+  /** How it reached the app; pasted unless set. */
+  source?: MessageCapture['source'];
+  /** The inbox file it came from, removed once it's saved or discarded. */
+  waitingId?: string;
 }
 
 interface CaptureState {
@@ -18,9 +22,9 @@ export const useCapture = create<CaptureState>()(() => ({ read: null, draft: nul
 export const clearCapture = () => useCapture.setState({ read: null, draft: null });
 
 /** What to save with the transaction. The balance only makes sense in the account's own currency. */
-export function messageCapture({ text, parsed }: ReadMessage, accountCurrency: string): MessageCapture {
+export function messageCapture({ text, parsed, source }: ReadMessage, accountCurrency: string): MessageCapture {
   return {
-    source: 'paste',
+    source: source ?? 'paste',
     text: text.trim(),
     source_hash: parsed.source_hash,
     reference: parsed.reference,

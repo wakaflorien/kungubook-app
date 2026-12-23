@@ -54,7 +54,7 @@ export interface TransactionDraft {
 
 /** What a provider message adds to the transaction saved from it (US-09). */
 export interface MessageCapture {
-  source: 'paste';
+  source: 'paste' | 'shortcut' | 'sms';
   /** Kept in `raw_messages` on this phone only; never on the synced row. */
   text: string;
   source_hash: string;

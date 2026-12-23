@@ -1,12 +1,12 @@
 import { useRouter } from 'expo-router';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { stepNumber, useSession } from '../../../state/session';
 import { useTheme } from '../../../theme';
 import { Button, Card, FlowScreen, ListRow, Text, Tile } from '../../../ui';
 
 /**
- * Step 5 of 6 · Capture. In v1 this is a tip (App Flow §1); in v1.1 it becomes
- * the iPhone Shortcut (24) or Android SMS (24b) setup.
+ * Step 5 of 6 · Capture: a tip (App Flow §1). The iPhone automation needs accounts and a signed-in app, so it's
+ * set up later from + (screen 24, capture/automatic). Android SMS (24b) isn't built yet.
  */
 export default function Capture() {
   const t = useTheme();
@@ -36,6 +36,14 @@ export default function Capture() {
       </View>
       <Card variant="flush">
         <ListRow title="Paste a message" subtitle="MoMo, Airtel or bank SMS" tile={{ icon: 'content_paste' }} />
+        {Platform.OS === 'ios' ? (
+          <ListRow
+            divider
+            title="Record automatically"
+            subtitle="Set it up from + once you're in"
+            tile={{ icon: 'bolt' }}
+          />
+        ) : null}
         <ListRow divider title="Import a statement" subtitle="CSV, Excel or PDF" tile={{ icon: 'upload_file' }} />
       </Card>
       <Text variant="sub" color="ink2">
