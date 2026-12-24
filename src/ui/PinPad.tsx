@@ -115,10 +115,12 @@ export function PinPad({ value, length = 4, onChange, biometric, disabled, messa
             style={{
               width: 14,
               height: 14,
-              borderRadius: 7,
+              // A small lozenge, like the ones on the book's cover.
+              borderRadius: 2,
+              transform: [{ rotate: '45deg' }],
               borderWidth: 2,
-              borderColor: t.colors.ink,
-              backgroundColor: i < value.length ? t.colors.ink : 'transparent',
+              borderColor: i < value.length ? t.colors.brand : t.colors.ink,
+              backgroundColor: i < value.length ? t.colors.brand : 'transparent',
             }}
           />
         ))}

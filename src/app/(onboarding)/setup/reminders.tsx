@@ -2,19 +2,21 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { api, kv } from '../../../config/api';
+import { StepScreen } from '../../../features/first-run/StepScreen';
 import { registerDevice, requestNotificationPermission } from '../../../platform/push';
-import { stepNumber, useSession } from '../../../state/session';
+import { useSession } from '../../../state/session';
 import { useTheme } from '../../../theme';
-import { Button, FlowScreen, Icon, Text, Tile } from '../../../ui';
+import { Amount, Button, Card, Icon, LogoTile, Text } from '../../../ui';
 
-const REMINDERS = [
-  { icon: 'event', title: 'Before a payment is due', body: '7 days, 1 day and on the day' },
-  { icon: 'error', title: 'When money is overdue', body: "Both what you owe and what's owed to you" },
-  { icon: 'donut_large', title: 'When a budget reaches 80%', body: 'And when it goes over' },
-  { icon: 'mail', title: 'Weekly email summary', body: 'Off by default. Turn on in Settings.' },
-];
+/** An example week: a payment due on the last day, and the three days KunguBook would speak up. */
+const WEEK = ['Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed'].map((day, i) => ({
+  day,
+  date: 11 + i,
+  bell: i === 0 || i >= 6,
+  due: i === 7,
+}));
 
-/** Screen 25 · Reminders (step 4 of 6): ask for notification permission, register the device for push. */
+/** Screen 25 · Reminders (step 4 of 5): ask for notification permission, register the device for push. */
 export default function Reminders() {
   const t = useTheme();
   const router = useRouter();
@@ -22,8 +24,8 @@ export default function Reminders() {
   const [busy, setBusy] = useState(false);
 
   const next = async () => {
-    await goToStep('capture');
-    router.push('/setup/capture');
+    await goToStep('pin');
+    router.push('/setup/pin');
   };
 
   const turnOn = async () => {
@@ -39,39 +41,77 @@ export default function Reminders() {
   };
 
   return (
-    <FlowScreen
-      title="Reminders"
-      onBack={() => router.back()}
-      stepper={{ step: stepNumber('reminders'), total: 6, label: 'Reminders' }}
+    <StepScreen
+      step="reminders"
+      title="Know before it's due"
       footer={
         <>
-          <Button label="Turn on notifications" block loading={busy} onPress={turnOn} />
-          <Button label="Not now" variant="ghost" block onPress={next} />
+          <Button label="Turn on reminders" block loading={busy} onPress={() => void turnOn()} />
+          <Button label="Not now" variant="ghost" block disabled={busy} onPress={() => void next()} />
         </>
       }
     >
-      <View style={{ alignItems: 'center', gap: t.space.s3, paddingTop: t.space.s4 }}>
-        <Tile icon="notifications_active" tone="brand" size={72} round />
-        <Text variant="title2" accessibilityRole="header" style={{ textAlign: 'center' }}>
-          Never miss a due date
-        </Text>
-        <Text variant="body" color="ink2" style={{ textAlign: 'center' }}>
-          We&apos;ll remind you before payments you owe and payments you&apos;re expecting.
-        </Text>
-      </View>
-      <View style={{ gap: t.space.s4 }}>
-        {REMINDERS.map((r) => (
-          <View key={r.icon} style={{ flexDirection: 'row', gap: t.space.s3, alignItems: 'center' }}>
-            <Icon name={r.icon} color="brand" />
-            <View style={{ flex: 1 }}>
-              <Text variant="row">{r.title}</Text>
-              <Text variant="sub" color="ink2">
-                {r.body}
+      <Text variant="body" color="ink2">
+        Money you owe and money owed to you: a week before, the day before, and on the day.
+      </Text>
+      <Card style={{ padding: t.space.s2 }}>
+        <View
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel="Example: a payment due Wednesday 18 November, with reminders on the 11th, 17th and 18th"
+          style={{ flexDirection: 'row', gap: 2 }}
+        >
+          {WEEK.map((d) => (
+            <View
+              key={d.date}
+              style={{
+                flex: 1,
+                minHeight: 76,
+                paddingVertical: 6,
+                alignItems: 'center',
+                gap: 4,
+                borderRadius: t.radius.sm,
+                backgroundColor: d.due ? t.colors.brand : d.bell ? t.colors.brandSoft : 'transparent',
+              }}
+            >
+              <Text
+                variant="sub"
+                color={d.due ? 'onBrand' : 'ink2'}
+                maxFontSizeMultiplier={1.2}
+                style={{ fontSize: 12 }}
+              >
+                {d.day}
               </Text>
+              <Text variant="label" color={d.due ? 'onBrand' : 'ink'} maxFontSizeMultiplier={1.3} tabular>
+                {d.date}
+              </Text>
+              {d.bell ? <Icon name="notifications" size={16} color={d.due ? 'onBrand' : 'brandStrong'} filled /> : null}
+            </View>
+          ))}
+        </View>
+      </Card>
+      <View style={{ gap: 6 }}>
+        <Text variant="sub" color="ink2">
+          What it looks like
+        </Text>
+        <Card>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space.s3 }}>
+            <LogoTile size={40} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text variant="row">Term loan is due tomorrow</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 4 }}>
+                <Amount value={152_500} variant="sub" />
+                <Text variant="sub" color="ink2">
+                  from your bank account
+                </Text>
+              </View>
             </View>
           </View>
-        ))}
+        </Card>
       </View>
-    </FlowScreen>
+      <Text variant="sub" color="ink2">
+        You&apos;ll also hear when a budget reaches 80%.
+      </Text>
+    </StepScreen>
   );
 }

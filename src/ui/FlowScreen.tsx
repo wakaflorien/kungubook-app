@@ -4,27 +4,6 @@ import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import { HeaderActions } from './nativeHeader';
-import { ProgressBar } from './ProgressBar';
-import { Text } from './Text';
-
-export interface StepperProps {
-  step: number;
-  total: number;
-  label: string;
-}
-
-/** Native progress bar plus "Step N of 6 · Label". */
-export function Stepper({ step, total, label }: StepperProps) {
-  const t = useTheme();
-  return (
-    <View style={{ gap: t.space.s2 }}>
-      <ProgressBar value={step / total} accessibilityLabel={`Step ${step} of ${total}, ${label}`} />
-      <Text variant="sub" color="ink2">
-        Step {step} of {total} · {label}
-      </Text>
-    </View>
-  );
-}
 
 export interface FlowScreenProps {
   title: string;
@@ -34,7 +13,8 @@ export interface FlowScreenProps {
    */
   onBack?: () => void;
   backIcon?: 'back' | 'close';
-  stepper?: StepperProps;
+  /** Edge-to-edge content above the padded part (the first-run ridge strip). */
+  top?: ReactNode;
   children: ReactNode;
   /** The one primary button (and an optional ghost one), pinned to the bottom. */
   footer?: ReactNode;
@@ -42,8 +22,8 @@ export interface FlowScreenProps {
   centered?: boolean;
 }
 
-/** Flows and forms under a native header: stepper, scrolling content, primary action pinned to the bottom. */
-export function FlowScreen({ title, onBack, backIcon = 'back', stepper, children, footer, centered }: FlowScreenProps) {
+/** Flows and forms under a native header: scrolling content, primary action pinned to the bottom. */
+export function FlowScreen({ title, onBack, backIcon = 'back', top, children, footer, centered }: FlowScreenProps) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const close = backIcon === 'close' && onBack;
@@ -58,10 +38,18 @@ export function FlowScreen({ title, onBack, backIcon = 'back', stepper, children
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ flexGrow: 1, padding: t.space.s4, paddingBottom: t.space.s6 }}
+        contentContainerStyle={{ flexGrow: 1 }}
       >
-        <View style={{ flexGrow: 1, gap: t.space.s5, justifyContent: centered ? 'center' : 'flex-start' }}>
-          {stepper ? <Stepper {...stepper} /> : null}
+        {top}
+        <View
+          style={{
+            flexGrow: 1,
+            gap: t.space.s5,
+            padding: t.space.s4,
+            paddingBottom: t.space.s6,
+            justifyContent: centered ? 'center' : 'flex-start',
+          }}
+        >
           {children}
         </View>
       </ScrollView>

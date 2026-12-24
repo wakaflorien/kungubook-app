@@ -1,15 +1,23 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { Pressable, TextInput, View } from 'react-native';
 import type { Account } from '../../../api';
-import { accountSubtitle, accountTile, type AccountType, type Provider } from '../../../features/accounts/meta';
+import {
+  PROVIDERS,
+  accountSubtitle,
+  accountTile,
+  providerOptions,
+  type AccountType,
+  type Provider,
+} from '../../../features/accounts/meta';
 import { useAccounts, useCreateAccount } from '../../../features/accounts/useAccounts';
+import { StepScreen } from '../../../features/first-run/StepScreen';
 import { useMe } from '../../../features/me/useMe';
 import { authErrorMessage } from '../../../lib/auth/auth-service';
 import { newId } from '../../../lib/id';
-import { stepNumber, useSession } from '../../../state/session';
+import { useSession } from '../../../state/session';
 import { useTheme } from '../../../theme';
-import { Amount, Banner, Button, Card, FlowScreen, ListRow, Text, amountFromText, formatAmountText } from '../../../ui';
+import { Amount, Banner, Button, Card, Chip, ListRow, Text, amountFromText, formatAmountText } from '../../../ui';
 
 interface QuickRow {
   key: string;
@@ -25,7 +33,7 @@ interface QuickRow {
 const QUICK_ROWS: Omit<QuickRow, 'id'>[] = [
   { key: 'momo', type: 'mobile_money', provider: 'mtn_momo', name: 'MTN MoMo', initials: 'MTN' },
   { key: 'airtel', type: 'mobile_money', provider: 'airtel_money', name: 'Airtel Money', initials: 'AT' },
-  { key: 'bank', type: 'bank', provider: 'bk', name: 'Bank account', initials: 'BK' },
+  { key: 'bank', type: 'bank', provider: 'bk', name: 'Bank of Kigali', initials: 'BK' },
   { key: 'cash', type: 'cash', provider: 'cash', name: 'Cash', icon: 'payments' },
 ];
 
@@ -68,15 +76,29 @@ function RowAmount({
   );
 }
 
-/** Screen 23 · Your accounts (step 3 of 6): today's balance for the usual places, or add any account. */
+const BANKS = providerOptions('bank');
+
+/** Screen 23 · Where is your money today? (step 2 of 5): today's balance for the usual places, or add any account. */
 export default function Accounts() {
-  const t = useTheme();
   const router = useRouter();
   const goToStep = useSession((s) => s.goToStep);
   const currency = useMe().data?.base_currency ?? 'RWF';
   const existing = useAccounts();
   const create = useCreateAccount();
-  const [rows] = useState<QuickRow[]>(() => QUICK_ROWS.map((r) => ({ ...r, id: newId() })));
+  const [quick] = useState<QuickRow[]>(() => QUICK_ROWS.map((r) => ({ ...r, id: newId() })));
+  const [bank, setBank] = useState<Provider>('bk');
+  const [choosingBank, setChoosingBank] = useState(false);
+  const rows = quick.map((r) =>
+    r.key === 'bank'
+      ? {
+          ...r,
+          provider: bank,
+          name: bank === 'other' ? 'Bank account' : PROVIDERS[bank].name,
+          initials: PROVIDERS[bank].initials || undefined,
+          icon: 'account_balance',
+        }
+      : r,
+  );
   const [values, setValues] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -98,14 +120,14 @@ export default function Accounts() {
           id: r.id,
           type: r.type,
           provider: r.provider,
-          name: r.key === 'bank' ? 'Bank of Kigali' : r.name,
+          name: r.name,
           currency,
           opening_balance: amount,
           include_in_total: true,
         });
       }
-      await goToStep('reminders');
-      router.push('/setup/reminders');
+      await goToStep('capture');
+      router.push('/setup/capture');
     } catch (e) {
       setFailure(authErrorMessage(e));
     } finally {
@@ -113,25 +135,30 @@ export default function Accounts() {
     }
   };
 
-  const nothingYet = created.length === 0 && typedTotal === 0 && !Object.values(values).some(Boolean);
+  const adding = pending.filter((r) => amountFromText(values[r.key] ?? '', currency) !== null).length;
+  const nothingYet = created.length === 0 && adding === 0;
+  const action = adding
+    ? `Add ${adding} ${adding === 1 ? 'account' : 'accounts'}`
+    : created.length
+      ? 'Continue'
+      : 'Skip for now';
 
   return (
-    <FlowScreen
-      title="Your accounts"
-      onBack={() => router.back()}
-      stepper={{ step: stepNumber('accounts'), total: 6, label: 'Accounts' }}
+    <StepScreen
+      step="accounts"
+      title="Where is your money today?"
       footer={
         <Button
-          label={nothingYet ? 'Skip for now' : 'Continue'}
+          label={action}
           variant={nothingYet ? 'secondary' : 'primary'}
           block
           loading={busy}
-          onPress={next}
+          onPress={() => void next()}
         />
       }
     >
       <Text variant="body" color="ink2">
-        Add the places where you keep money. Enter today&apos;s balance; KunguBook keeps it up to date.
+        Type today&apos;s balance for each one you use. Leave the rest empty.
       </Text>
       {failure ? <Banner tone="danger" title="Couldn't add your accounts" body={failure} /> : null}
 
@@ -151,8 +178,33 @@ export default function Accounts() {
             key={r.key}
             divider={created.length + i > 0}
             title={r.name}
-            subtitle="Balance today"
             tile={r.initials ? { initials: r.initials } : { icon: r.icon }}
+            note={
+              r.key !== 'bank' ? undefined : choosingBank ? (
+                BANKS.map((b) => (
+                  <Chip
+                    key={b.value}
+                    label={b.label}
+                    selected={b.value === bank}
+                    onPress={() => {
+                      setBank(b.value);
+                      setChoosingBank(false);
+                    }}
+                  />
+                ))
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Change bank, now ${r.name}`}
+                  hitSlop={{ top: 8, bottom: 14, right: 16 }}
+                  onPress={() => setChoosingBank(true)}
+                >
+                  <Text variant="label" color="brand">
+                    Change bank
+                  </Text>
+                </Pressable>
+              )
+            }
             end={
               <RowAmount
                 label={r.name}
@@ -163,20 +215,6 @@ export default function Accounts() {
             }
           />
         ))}
-        <ListRow
-          divider
-          title="Card"
-          subtitle="Not added"
-          tile={{ icon: 'credit_card' }}
-          end={
-            <Button
-              label="Add"
-              variant="secondary"
-              size="sm"
-              onPress={() => router.push({ pathname: '/setup/add-account', params: { type: 'card' } })}
-            />
-          }
-        />
       </Card>
 
       <Button
@@ -193,9 +231,6 @@ export default function Accounts() {
         </Text>
         <Amount value={total} currency={currency} />
       </View>
-      <Text variant="sub" color="ink2" style={{ marginTop: -t.space.s3 }}>
-        Leave a balance empty to skip that account.
-      </Text>
-    </FlowScreen>
+    </StepScreen>
   );
 }

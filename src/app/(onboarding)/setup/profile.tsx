@@ -1,10 +1,16 @@
-import { useRouter } from 'expo-router';
 import { useState } from 'react';
+import { useRouter } from 'expo-router';
+import { View, useWindowDimensions } from 'react-native';
 import { CURRENCIES } from '../../../features/accounts/meta';
+import { CoverPattern } from '../../../features/first-run/CoverPattern';
+import { LabelPlate } from '../../../features/first-run/LabelPlate';
+import { StepScreen } from '../../../features/first-run/StepScreen';
 import { useMe, useUpdateMe } from '../../../features/me/useMe';
 import { authErrorMessage } from '../../../lib/auth/auth-service';
-import { stepNumber, useSession } from '../../../state/session';
-import { Banner, Button, FlowScreen, Input, Select } from '../../../ui';
+import { typedName } from '../../../lib/first-run/quiet-book';
+import { useSession } from '../../../state/session';
+import { useTheme } from '../../../theme';
+import { Banner, Button, Input, Select, Text } from '../../../ui';
 
 const COUNTRIES = [
   { value: 'RW', label: 'Rwanda' },
@@ -19,19 +25,26 @@ const WEEK_STARTS = [
   { value: '0', label: 'Sunday' },
   { value: '6', label: 'Saturday' },
 ];
+const labelOf = (options: { value: string; label: string }[], value: string) =>
+  options.find((o) => o.value === value)?.label ?? value;
 
-/** Screen 22 · About you (step 2 of 6): name, country, main currency (RWF preselected), week start. */
+/** Screen 22 · Whose book is this? (step 1 of 5): the name goes on the label as it's typed. */
 export default function Profile() {
   const me = useMe();
   const profile = useSession((s) => s.profile);
   // Wait for GET /me so the form starts from the server's values (keyed: mounts once with them).
-  if (me.isPending) return null;
+  if (me.isPending)
+    return (
+      <StepScreen step="profile" title="Whose book is this?">
+        {null}
+      </StepScreen>
+    );
   const u = me.data;
   return (
     <ProfileForm
       key={u?.id ?? 'new'}
       initial={{
-        name: u?.display_name ?? profile?.name ?? '',
+        name: typedName(u?.display_name ?? profile?.name, u?.email ?? profile?.email),
         country: u?.country ?? 'RW',
         currency: u?.base_currency ?? 'RWF',
         weekStart: String(u?.week_starts_on ?? 1),
@@ -40,7 +53,24 @@ export default function Profile() {
   );
 }
 
+/** A strip of the cover with the label on it. */
+function LabelledCover({ name }: { name: string }) {
+  const t = useTheme();
+  const { width } = useWindowDimensions();
+  const [height, setHeight] = useState(180);
+  return (
+    <View
+      onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
+      style={{ backgroundColor: t.colors.navy, padding: t.space.s4, paddingVertical: t.space.s6, overflow: 'hidden' }}
+    >
+      <CoverPattern width={width} height={height} centre={height / 2} />
+      <LabelPlate name={name} />
+    </View>
+  );
+}
+
 function ProfileForm({ initial }: { initial: { name: string; country: string; currency: string; weekStart: string } }) {
+  const t = useTheme();
   const router = useRouter();
   const { setProfile, goToStep } = useSession();
   const update = useUpdateMe();
@@ -48,13 +78,14 @@ function ProfileForm({ initial }: { initial: { name: string; country: string; cu
   const [country, setCountry] = useState(initial.country);
   const [currency, setCurrency] = useState(initial.currency);
   const [weekStart, setWeekStart] = useState(initial.weekStart);
+  const [changing, setChanging] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [failure, setFailure] = useState<string | null>(null);
 
   const next = async () => {
     setFailure(null);
     if (!name.trim()) {
-      setError('Tell us what to call you.');
+      setError("Add a name so the label isn't blank.");
       return;
     }
     try {
@@ -73,14 +104,15 @@ function ProfileForm({ initial }: { initial: { name: string; country: string; cu
   };
 
   return (
-    <FlowScreen
-      title="About you"
-      stepper={{ step: stepNumber('profile'), total: 6, label: 'Profile' }}
-      footer={<Button label="Continue" block loading={update.isPending} onPress={next} />}
+    <StepScreen
+      step="profile"
+      title="Whose book is this?"
+      cover={<LabelledCover name={name} />}
+      footer={<Button label="Put my name on it" block loading={update.isPending} onPress={() => void next()} />}
     >
-      {failure ? <Banner tone="danger" title="Couldn't save your profile" body={failure} /> : null}
+      {failure ? <Banner tone="danger" title="Couldn't save your name" body={failure} /> : null}
       <Input
-        label="What should we call you?"
+        label="Your name"
         value={name}
         onChangeText={(v) => {
           setName(v);
@@ -89,17 +121,38 @@ function ProfileForm({ initial }: { initial: { name: string; country: string; cu
         placeholder="Keza"
         autoComplete="name"
         textContentType="name"
+        autoCapitalize="words"
+        autoCorrect={false}
+        maxLength={40}
+        returnKeyType="next"
+        onSubmitEditing={() => void next()}
         error={error}
       />
-      <Select label="Country" value={country} options={COUNTRIES} onChange={setCountry} />
-      <Select
-        label="Main currency"
-        value={currency}
-        options={CURRENCIES.map((c) => ({ ...c, label: `${c.label} · ${c.detail}` }))}
-        onChange={setCurrency}
-        help="Totals and reports use this currency. You can add others later."
-      />
-      <Select label="Week starts on" value={weekStart} options={WEEK_STARTS} onChange={setWeekStart} />
-    </FlowScreen>
+      {changing ? (
+        <>
+          <Select label="Country" value={country} options={COUNTRIES} onChange={setCountry} />
+          <Select
+            label="Main currency"
+            value={currency}
+            options={CURRENCIES.map((c) => ({ ...c, label: `${c.label} · ${c.detail}` }))}
+            onChange={setCurrency}
+            help="Totals and reports use this currency. You can add others later."
+          />
+          <Select label="Week starts on" value={weekStart} options={WEEK_STARTS} onChange={setWeekStart} />
+        </>
+      ) : (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space.s3 }}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text variant="row">
+              {labelOf(COUNTRIES, country)}, in {currency}
+            </Text>
+            <Text variant="sub" color="ink2">
+              Weeks start on {labelOf(WEEK_STARTS, weekStart)}
+            </Text>
+          </View>
+          <Button label="Change" variant="ghost" size="sm" onPress={() => setChanging(true)} />
+        </View>
+      )}
+    </StepScreen>
   );
 }

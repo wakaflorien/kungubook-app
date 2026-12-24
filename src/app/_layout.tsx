@@ -26,6 +26,8 @@ import * as SystemUI from 'expo-system-ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, LogBox, Platform, View } from 'react-native';
 import { queryClient } from '../config/api';
+import { ClosedCover } from '../features/first-run/ClosedCover';
+import { skipOpening } from '../features/first-run/opening';
 import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
 import { useSession, type OnboardingStep } from '../state/session';
@@ -140,6 +142,7 @@ function Navigator() {
   const t = useTheme();
   const status = useSession((s) => s.status);
   const upgradeRequired = useSession((s) => s.upgradeRequired);
+  const coverClosed = useSession((s) => s.coverClosed) && status === 'ready';
   useStatusRoute();
   const covered = useAutoLockAndCover();
   useSyncLoop(status === 'ready' || status === 'onboarding');
@@ -184,6 +187,7 @@ function Navigator() {
           <Stack.Screen name="(app)" options={{ animation: 'fade' }} />
         </Stack.Protected>
       </Stack>
+      {coverClosed ? <ClosedCover /> : null}
       <SnackbarHost />
       {upgradeRequired ? <UpgradeRequired /> : null}
       {covered ? <PrivacyCover /> : null}
@@ -208,7 +212,16 @@ export default function RootLayout() {
 
   const ready = (fontsLoaded || !!fontError) && status !== 'booting';
   useEffect(() => {
-    if (ready) void SplashScreen.hideAsync();
+    if (!ready) return;
+    if (useSession.getState().status !== 'signedOut') {
+      skipOpening();
+      void SplashScreen.hideAsync();
+      return;
+    }
+    // Welcome hides the splash screen itself, once its opening is measured and ready to take over.
+    // If something else opened (a password-reset link), don't leave the splash up.
+    const id = setTimeout(() => void SplashScreen.hideAsync(), 1200);
+    return () => clearTimeout(id);
   }, [ready]);
 
   if (!ready) return null;
