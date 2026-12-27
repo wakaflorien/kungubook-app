@@ -30,7 +30,7 @@ import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
 import { useSession, type OnboardingStep } from '../state/session';
 import { ThemeProvider, useTheme } from '../theme';
-import { brandMark } from '../theme/brandMark';
+import { brandMark, splashSize } from '../theme/brandMark';
 import { Button, EmptyState, Logo, SnackbarHost } from '../ui';
 
 void SplashScreen.preventAutoHideAsync();
@@ -103,7 +103,7 @@ function PrivacyCover() {
         justifyContent: 'center',
       }}
     >
-      <Logo size={120} />
+      <Logo size={splashSize} />
     </View>
   );
 }

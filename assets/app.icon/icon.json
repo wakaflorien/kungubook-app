@@ -21,13 +21,8 @@
           "glass": true
         },
         {
-          "name": "stem",
-          "image-name": "stem.svg",
-          "glass": true
-        },
-        {
-          "name": "arm",
-          "image-name": "arm.svg",
+          "name": "letter",
+          "image-name": "letter.svg",
           "glass": true
         }
       ],

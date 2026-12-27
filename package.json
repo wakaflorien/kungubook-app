@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "brand": "node ../design/brand/build.mjs .",
     "tokens": "tsx scripts/tokens.ts && prettier --write src/theme/tokens.ts",
     "api:sync": "tsx scripts/api-sync.ts",
     "mock": "tsx scripts/mock-server.ts",

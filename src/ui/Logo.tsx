@@ -1,12 +1,6 @@
 import { View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { brandMark } from '../theme/brandMark';
-
-const LETTER = [
-  'M284 244H402V780H284Q248 780 248 744V280Q248 244 284 244Z',
-  'M378 512L646 244H806V250L544 512L806 774V780H646Z',
-];
-const RIDGE = 'M598 512L806 304V434L728 512L806 590V720Z';
+import { brandMark, letter, ridge, viewBox } from '../theme/brandMark';
 
 const TONES = {
   /** Forest, navy and other dark grounds. */
@@ -31,14 +25,12 @@ export function Logo({ size, tone = 'onDark' }: LogoProps) {
     <Svg
       width={size}
       height={size}
-      viewBox="248 233 558 558"
+      viewBox={viewBox}
       accessibilityElementsHidden
-      importantForAccessibility="no"
+      importantForAccessibility="no-hide-descendants"
     >
-      {LETTER.map((d) => (
-        <Path key={d} d={d} fill={c.letter} />
-      ))}
-      <Path d={RIDGE} fill={c.ridge} />
+      <Path d={letter} fill={c.letter} />
+      <Path d={ridge} fill={c.ridge} />
     </Svg>
   );
 }
@@ -51,6 +43,7 @@ export function LogoTile({ size }: { size: number }) {
         width: size,
         height: size,
         borderRadius: size * 0.225,
+        borderCurve: 'continuous',
         backgroundColor: brandMark.forest,
         alignItems: 'center',
         justifyContent: 'center',

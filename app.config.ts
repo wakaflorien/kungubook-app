@@ -1,4 +1,5 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
+import brandMark from './src/theme/brandMark.json';
 
 /**
  * One app, three API environments (TRD §10). Pick with APP_ENV (EAS profiles set it):
@@ -52,7 +53,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Money data and waiting messages stay out of Google's cloud backup. Signing in downloads everything again.
     allowBackup: false,
     adaptiveIcon: {
-      backgroundColor: '#0B3B2E',
+      backgroundColor: brandMark.colors.forest,
       foregroundImage: './assets/android-icon-foreground.png',
       monochromeImage: './assets/android-icon-monochrome.png',
     },
@@ -67,10 +68,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-splash-screen',
       {
         image: './assets/splash-icon.png',
-        // Colours from src/theme/brandMark.ts. Same size and grounds as <Logo size={120} /> on the privacy cover (src/app/_layout.tsx).
-        imageWidth: 120,
-        backgroundColor: '#0B3B2E',
-        dark: { image: './assets/splash-icon.png', backgroundColor: '#072820' },
+        // The privacy cover in src/app/_layout.tsx uses the same size and grounds.
+        imageWidth: brandMark.splashSize,
+        backgroundColor: brandMark.colors.forest,
+        dark: { image: './assets/splash-icon.png', backgroundColor: brandMark.colors.forestDark },
       },
     ],
     // Encrypted local cache (TRD §8). Needs a dev or store build; Expo Go uses plain SQLite.
