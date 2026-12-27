@@ -61,6 +61,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     './plugins/withRecordMessageIntent',
     './plugins/withPaymentSmsReceiver',
+    [
+      'expo-image-picker',
+      {
+        photosPermission: 'KunguBook reads payments from the screenshots you choose.',
+        cameraPermission: false,
+        microphonePermission: false,
+      },
+    ],
     'expo-font',
     [
       'expo-splash-screen',
@@ -85,6 +93,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   extra: {
     appEnv,
     apiBaseUrl: process.env.EXPO_PUBLIC_API_URL ?? API_URLS[appEnv],
+    // The ready-made shortcut on iCloud (README → Record automatically). Each app ID needs its own.
+    shortcutUrl: process.env.SHORTCUT_URL,
     // Links the app to its EAS project (https://expo.dev/accounts/wakaflorien/projects/kungubook).
     // Not a secret: EAS Build, Update and push notifications read it from here.
     eas: { projectId: EAS_PROJECT_ID },

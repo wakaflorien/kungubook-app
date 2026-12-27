@@ -3,6 +3,7 @@ import { ActionSheetIOS, Alert, Platform, Pressable, View } from 'react-native';
 import { env } from '../../../../config/env';
 import { accountSubtitle, accountTile } from '../../../../features/accounts/meta';
 import { useAccounts } from '../../../../features/accounts/useAccounts';
+import { ShortcutOffer } from '../../../../features/capture/ShortcutOffer';
 import { useCapture } from '../../../../features/capture/useCapture';
 import { useWaitingMessages } from '../../../../features/capture/useMessageInbox';
 import { ExpoGoBanner } from '../../../../features/security/ExpoGoBanner';
@@ -206,6 +207,7 @@ export default function HomeScreen() {
       <ExpoGoBanner />
       <SyncBanner />
       <WaitingMessages />
+      <ShortcutOffer />
       {isPending ? (
         <>
           <HeroSkeleton />

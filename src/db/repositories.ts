@@ -8,9 +8,10 @@ import {
   type BalanceEffect,
   type Totals,
 } from '../lib/ledger';
-import { bestDuplicate, mergeDuplicate, type DuplicateMatch, type MergeRow } from '../lib/dedupe';
+import { bestDuplicate, findDuplicates, mergeDuplicate, type DuplicateMatch, type MergeRow } from '../lib/dedupe';
 import { sameTransfer, type TransferSide } from '../lib/dedupe/transfer';
 import { parseMessage } from '../lib/parsers';
+import type { ColumnMapping, StatementRow } from '../lib/statements/types';
 import { newId } from '../lib/id';
 import type { SqlValue } from './driver';
 import type { LocalStore, StoredRow } from './store';
@@ -63,6 +64,12 @@ export interface MessageCapture {
   reference?: string;
   /** Only when the message and the account use the same currency. */
   balance_after?: number;
+}
+
+/** What importing a statement row would do (US-10). `review`: it may repeat a saved transaction. */
+export type ImportState = 'new' | 'recorded' | 'review';
+export interface CheckedRow extends StatementRow {
+  state: ImportState;
 }
 
 /** A saved transaction that looks like the one being added. */
@@ -294,6 +301,34 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       text,
       store.now(),
     ]);
+  }
+
+  /**
+   * The balance entered when an account was added already includes everything before it. Taking older payments off the
+   * opening balance keeps today's balance the same. Must run inside `store.write`.
+   */
+  async function keepBalances(added: readonly Txn[]) {
+    for (const id of new Set(added.map((t) => t.account_id))) {
+      const account = await store.getRow<Acct & StoredRow>('accounts', id);
+      if (!account?.opening_date) continue;
+      const createdAt = account.created_at;
+      const since =
+        createdAt && dayKey(createdAt, tz()) === account.opening_date
+          ? Date.parse(createdAt)
+          : Date.parse(startOfDay(account.opening_date, tz()));
+      const older = added.filter((t) => t.account_id === id && Date.parse(t.occurred_at) < since);
+      const change = older.reduce((sum, t) => sum + (effectOfChange(null, t)[id] ?? 0), 0);
+      if (!change) continue;
+      const now = store.now();
+      const next = {
+        ...account,
+        opening_balance: (account.opening_balance ?? 0) - change,
+        updated_at: now,
+        client_updated_at: now,
+      };
+      await store.putRow('accounts', next);
+      await store.enqueue('accounts', 'upsert', next, { [id]: -change });
+    }
   }
 
   /** What `sameTransfer` compares: the row, plus the digits in its message. Only this phone has the message text. */
@@ -572,6 +607,98 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       return { ...match, item: item! };
     },
 
+    /**
+     * Compares statement rows with what's saved in the account (US-10, US-12). Each saved transaction answers for one
+     * row only, so two equal payments on one day aren't both taken for the same one.
+     */
+    async checkRows(accountId: string, rows: readonly StatementRow[]): Promise<CheckedRow[]> {
+      if (!rows.length) return [];
+      const times = rows.map((r) => Date.parse(r.occurred_at));
+      const twoDays = 2 * 86_400_000;
+      const saved = (
+        await store.read<{ json: string }>(
+          `SELECT json FROM transactions WHERE deleted_at IS NULL AND split_parent_id IS NULL AND account_id = ?
+           AND occurred_at BETWEEN ? AND ?`,
+          [
+            accountId,
+            new Date(times.reduce((a, b) => Math.min(a, b)) - twoDays).toISOString(),
+            new Date(times.reduce((a, b) => Math.max(a, b)) + twoDays).toISOString(),
+          ],
+        )
+      ).map((r) => parse<Txn>(r.json));
+      const taken = new Set<string>();
+      const states: ImportState[] = rows.map(() => 'new');
+      // Certain matches first, so a weaker one never takes the transaction another row belongs to.
+      for (const certain of [true, false]) {
+        for (const [i, r] of rows.entries()) {
+          if (states[i] !== 'new') continue;
+          const match = findDuplicates({ ...r, account_id: accountId }, saved, tz()).find(
+            // Rows of an earlier import were told apart already.
+            (m) => !taken.has(m.existing.id) && (certain ? m.strength === 'certain' : m.existing.source !== 'import'),
+          );
+          if (!match) continue;
+          taken.add(match.existing.id);
+          states[i] = certain ? 'recorded' : 'review';
+        }
+      }
+      return rows.map((r, i) => ({ ...r, state: states[i]! }));
+    },
+
+    /** Saves statement rows, all or none. Rows to review are pending: they don't count until confirmed. */
+    async importRows(accountId: string, rows: readonly CheckedRow[]) {
+      const drafts = await Promise.all(
+        rows
+          .filter((r) => r.state !== 'recorded')
+          .map((r) =>
+            newRow(
+              {
+                account_id: accountId,
+                kind: r.kind,
+                amount: r.amount,
+                fee: r.fee,
+                occurred_at: r.occurred_at,
+                counterparty_text: r.description.slice(0, 120),
+                reference: r.reference,
+                status: r.state === 'review' ? 'pending_review' : 'confirmed',
+              },
+              {
+                source: 'import',
+                source_hash: r.source_hash,
+                ...(r.balance_after === undefined ? {} : { balance_after: r.balance_after }),
+              },
+            ),
+          ),
+      );
+      await store.write(async () => {
+        for (const row of drafts) await save(null, row, true);
+        await keepBalances(drafts);
+      });
+      return drafts;
+    },
+
+    /** Saves payments read from screenshots, all or none. */
+    async createFromMessages(items: readonly { draft: TransactionDraft; message: MessageCapture }[]) {
+      const rows = await Promise.all(items.map((i) => newRow(i.draft, capturedFields(i.message))));
+      await store.write(async () => {
+        for (const [i, row] of rows.entries()) {
+          await save(null, row, true);
+          await saveText(row.id, items[i]!.message.text);
+          await linkOtherLeg(row, items[i]!.message.text);
+        }
+        await keepBalances(rows);
+      });
+      return rows;
+    },
+
+    /** Whether anything was recorded this way. */
+    async hasSource(...sources: TxnSource[]) {
+      const rows = await store.read<{ n: number }>(
+        `SELECT 1 AS n FROM transactions WHERE deleted_at IS NULL AND source IN (${sources.map(() => '?').join(', ')}) LIMIT 1`,
+        sources,
+      );
+      return rows.length > 0;
+    },
+
     /** Merges a message into a saved transaction instead of adding a second one: fills its gaps, changes nothing else. */
     async mergeMessage(id: string, d: TransactionDraft, message: MessageCapture) {
       return store.write(async () => {
@@ -806,7 +933,19 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     },
   };
 
-  return { accounts, categories, transactions };
+  // ------------------------------------------------------------------ statement columns
+  const columnsKey = (header: readonly string[]) => `statement_columns:${header.join('|').toLowerCase()}`;
+  const statementColumns = {
+    /** The columns and account chosen last time for a file with this header (US-10). */
+    async get(header: readonly string[]) {
+      const json = await store.getMeta(columnsKey(header));
+      return json ? parse<{ map: ColumnMapping; account_id: string }>(json) : null;
+    },
+    remember: (header: readonly string[], map: ColumnMapping, accountId: string) =>
+      store.write(() => store.setMeta(columnsKey(header), JSON.stringify({ map, account_id: accountId })), false),
+  };
+
+  return { accounts, categories, transactions, statementColumns };
 }
 
 export type Repositories = ReturnType<typeof createRepositories>;
