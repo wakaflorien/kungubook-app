@@ -61,7 +61,13 @@ function LabelledCover({ name }: { name: string }) {
   return (
     <View
       onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
-      style={{ backgroundColor: t.colors.navy, padding: t.space.s4, paddingVertical: t.space.s6, overflow: 'hidden' }}
+      style={{
+        backgroundColor: t.colors.navy,
+        marginTop: t.space.s1,
+        padding: t.space.s4,
+        paddingVertical: t.space.s6,
+        overflow: 'hidden',
+      }}
     >
       <CoverPattern width={width} height={height} centre={height / 2} />
       <LabelPlate name={name} />

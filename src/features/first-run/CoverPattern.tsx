@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { Animated, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import {
@@ -28,7 +28,7 @@ export interface CoverPatternProps {
 }
 
 /** The zigzag cover on navy. Each band is its own small drawing, so the opening moves only native layers. */
-export function CoverPattern({ width, height, centre, reveal }: CoverPatternProps) {
+export const CoverPattern = memo(function CoverPattern({ width, height, centre, reveal }: CoverPatternProps) {
   const t = useTheme();
   const scale = width / COVER_WIDTH;
   const bands = useMemo(() => coverBands(height / scale, centre / scale), [height, centre, scale]);
@@ -68,7 +68,12 @@ export function CoverPattern({ width, height, centre, reveal }: CoverPatternProp
             key={b.key}
             style={[{ position: 'absolute', left: 0, top: b.top * scale }, motion(b.order, b.down ? -14 : 14)]}
           >
-            <Svg width={width} height={BAND_HEIGHT * scale} viewBox={`0 0 ${COVER_WIDTH} ${BAND_HEIGHT}`}>
+            <Svg
+              width={width}
+              height={BAND_HEIGHT * scale}
+              viewBox={`0 0 ${COVER_WIDTH} ${BAND_HEIGHT}`}
+              preserveAspectRatio="none"
+            >
               <Path d={first} fill={t.colors[a]} />
               <Path d={second} fill={t.colors[c]} />
             </Svg>
@@ -78,10 +83,15 @@ export function CoverPattern({ width, height, centre, reveal }: CoverPatternProp
       <Animated.View
         style={[{ position: 'absolute', left: 0, top: centre - (LOZENGE_HEIGHT / 2) * scale }, motion(0, 0)]}
       >
-        <Svg width={width} height={LOZENGE_HEIGHT * scale} viewBox={`0 0 ${COVER_WIDTH} ${LOZENGE_HEIGHT}`}>
+        <Svg
+          width={width}
+          height={LOZENGE_HEIGHT * scale}
+          viewBox={`0 0 ${COVER_WIDTH} ${LOZENGE_HEIGHT}`}
+          preserveAspectRatio="none"
+        >
           <Path d={lozengePath(COVER_WIDTH)} fill={t.colors.ridgeLit} />
         </Svg>
       </Animated.View>
     </View>
   );
-}
+});

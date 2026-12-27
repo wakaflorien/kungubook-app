@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, View, useWindowDimensions } from 'react-native';
 import { useTheme, type ColorName } from '../theme';
 import { Icon } from './Icon';
 import { Text } from './Text';
@@ -42,7 +42,7 @@ export function Tile({ icon, initials, tone = 'neutral', size = 40, round }: Til
       {icon ? (
         <Icon name={icon} size={size >= 72 ? 34 : 22} color={c.fg} />
       ) : (
-        <Text variant="sub" color={c.fg} style={{ fontFamily: t.type.label.fontFamily }}>
+        <Text variant="sub" color={c.fg} maxFontSizeMultiplier={1.2} style={{ fontFamily: t.type.label.fontFamily }}>
           {initials}
         </Text>
       )}
@@ -65,15 +65,29 @@ export interface ListRowProps {
   /** Draw the divider above (rows after the first inside a card). */
   divider?: boolean;
   compact?: boolean;
+  /** At large text sizes, puts `end` under the title so neither is cut short. */
+  stackWhenLarge?: boolean;
 }
 
-export function ListRow({ title, subtitle, tile, end, note, onPress, navigates, divider, compact }: ListRowProps) {
+export function ListRow({
+  title,
+  subtitle,
+  tile,
+  end,
+  note,
+  onPress,
+  navigates,
+  divider,
+  compact,
+  stackWhenLarge,
+}: ListRowProps) {
   const t = useTheme();
+  const stacked = useWindowDimensions().fontScale > 1.3 && !!stackWhenLarge;
   const content = (
     <>
       {tile ? <Tile {...tile} /> : null}
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text variant="row" numberOfLines={1}>
+        <Text variant="row" numberOfLines={stacked ? 2 : 1}>
           {title}
         </Text>
         {subtitle ? (
@@ -82,8 +96,9 @@ export function ListRow({ title, subtitle, tile, end, note, onPress, navigates, 
           </Text>
         ) : null}
         {note ? <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>{note}</View> : null}
+        {stacked && end ? <View style={{ alignItems: 'flex-start', marginTop: 8 }}>{end}</View> : null}
       </View>
-      {end ? <View style={{ alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>{end}</View> : null}
+      {end && !stacked ? <View style={{ alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>{end}</View> : null}
       {navigates ? <Icon name="chevron_right" color="ink2" style={{ marginRight: -6 }} /> : null}
     </>
   );

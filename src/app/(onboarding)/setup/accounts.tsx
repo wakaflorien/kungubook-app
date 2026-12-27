@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 import type { Account } from '../../../api';
 import {
@@ -57,6 +57,7 @@ function RowAmount({
       onChangeText={(v) => onChange(formatAmountText(v, currency))}
       keyboardType="number-pad"
       placeholder="0"
+      maxFontSizeMultiplier={2}
       placeholderTextColor={t.colors.ink2}
       style={{
         width: 128,
@@ -80,6 +81,7 @@ const BANKS = providerOptions('bank');
 
 /** Screen 23 · Where is your money today? (step 2 of 5): today's balance for the usual places, or add any account. */
 export default function Accounts() {
+  const t = useTheme();
   const router = useRouter();
   const goToStep = useSession((s) => s.goToStep);
   const currency = useMe().data?.base_currency ?? 'RWF';
@@ -174,14 +176,42 @@ export default function Accounts() {
           />
         ))}
         {pending.map((r, i) => (
-          <ListRow
-            key={r.key}
-            divider={created.length + i > 0}
-            title={r.name}
-            tile={r.initials ? { initials: r.initials } : { icon: r.icon }}
-            note={
-              r.key !== 'bank' ? undefined : choosingBank ? (
-                BANKS.map((b) => (
+          <Fragment key={r.key}>
+            <ListRow
+              divider={created.length + i > 0}
+              stackWhenLarge
+              title={r.name}
+              tile={r.initials ? { initials: r.initials } : { icon: r.icon }}
+              note={
+                r.key === 'bank' && !choosingBank ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Change bank, now ${r.name}`}
+                    hitSlop={{ top: 10, bottom: 16, right: 24 }}
+                    onPress={() => setChoosingBank(true)}
+                  >
+                    <Text variant="label" color="brand">
+                      Change bank
+                    </Text>
+                  </Pressable>
+                ) : undefined
+              }
+              end={
+                <RowAmount
+                  label={r.name}
+                  currency={currency}
+                  value={values[r.key] ?? ''}
+                  onChange={(v) => setValues((s) => ({ ...s, [r.key]: v }))}
+                />
+              }
+            />
+            {r.key === 'bank' && choosingBank ? (
+              <View
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Bank"
+                style={{ flexDirection: 'row', flexWrap: 'wrap', gap: t.space.s2, padding: t.space.s4, paddingTop: 0 }}
+              >
+                {BANKS.map((b) => (
                   <Chip
                     key={b.value}
                     label={b.label}
@@ -191,29 +221,10 @@ export default function Accounts() {
                       setChoosingBank(false);
                     }}
                   />
-                ))
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Change bank, now ${r.name}`}
-                  hitSlop={{ top: 8, bottom: 14, right: 16 }}
-                  onPress={() => setChoosingBank(true)}
-                >
-                  <Text variant="label" color="brand">
-                    Change bank
-                  </Text>
-                </Pressable>
-              )
-            }
-            end={
-              <RowAmount
-                label={r.name}
-                currency={currency}
-                value={values[r.key] ?? ''}
-                onChange={(v) => setValues((s) => ({ ...s, [r.key]: v }))}
-              />
-            }
-          />
+                ))}
+              </View>
+            ) : null}
+          </Fragment>
         ))}
       </Card>
 

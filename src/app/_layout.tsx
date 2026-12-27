@@ -16,6 +16,7 @@ import {
   DefaultTheme,
   ThemeProvider as NavigationThemeProvider,
   Stack,
+  usePathname,
   useRootNavigationState,
   useRouter,
   useSegments,
@@ -27,7 +28,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, LogBox, Platform, View } from 'react-native';
 import { queryClient } from '../config/api';
 import { ClosedCover } from '../features/first-run/ClosedCover';
-import { skipOpening } from '../features/first-run/opening';
+import { isOpeningPending, skipOpening } from '../features/first-run/opening';
 import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
 import { useSession, type OnboardingStep } from '../state/session';
@@ -51,6 +52,7 @@ function useStatusRoute() {
   const status = useSession((s) => s.status);
   const step = useSession((s) => s.step);
   const segments = useSegments();
+  const pathname = usePathname();
   const router = useRouter();
   const ready = !!useRootNavigationState()?.key;
   const routedFor = useRef<string | null>(null);
@@ -61,6 +63,8 @@ function useStatusRoute() {
     // and also whenever the user ends up outside the allowed group.
     if (routedFor.current !== status || segments[0] !== GROUP[status]) {
       routedFor.current = status;
+      // Already there on a cold start: replacing it would slide a second copy in over the opening.
+      if (segments[0] === GROUP[status] && pathname === target(status, step)) return;
       router.replace(target(status, step));
     }
     // Only react to status and group changes, not to every step change inside onboarding.
@@ -143,6 +147,9 @@ function Navigator() {
   const status = useSession((s) => s.status);
   const upgradeRequired = useSession((s) => s.upgradeRequired);
   const coverClosed = useSession((s) => s.coverClosed) && status === 'ready';
+  // The book's navy cover runs behind the status bar on Welcome and on the last page of the first run.
+  const segments: string[] = useSegments();
+  const onCover = coverClosed || segments.at(-1) === 'welcome';
   useStatusRoute();
   const covered = useAutoLockAndCover();
   useSyncLoop(status === 'ready' || status === 'onboarding');
@@ -172,10 +179,11 @@ function Navigator() {
 
   return (
     <NavigationThemeProvider value={navigationTheme}>
-      <StatusBar style={t.scheme === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style={t.scheme === 'dark' || onCover ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.bg } }}>
         <Stack.Protected guard={status === 'signedOut'}>
-          <Stack.Screen name="(auth)" />
+          {/* On a cold start Welcome takes over from the splash screen in place, with no slide. */}
+          <Stack.Screen name="(auth)" options={{ animation: isOpeningPending() ? 'none' : 'default' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'onboarding'}>
           <Stack.Screen name="(onboarding)" />
@@ -184,7 +192,7 @@ function Navigator() {
           <Stack.Screen name="(locked)" options={{ animation: 'fade' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'ready'}>
-          <Stack.Screen name="(app)" options={{ animation: 'fade' }} />
+          <Stack.Screen name="(app)" options={{ animation: 'fade', statusBarStyle: coverClosed ? 'light' : 'auto' }} />
         </Stack.Protected>
       </Stack>
       {coverClosed ? <ClosedCover /> : null}

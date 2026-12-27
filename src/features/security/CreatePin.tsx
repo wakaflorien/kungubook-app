@@ -1,6 +1,7 @@
 import * as Haptics from 'expo-haptics';
+import { SymbolView } from 'expo-symbols';
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 import { PIN_LENGTH } from '../../lib/security/pin-lock';
 import { authenticateWithBiometrics, biometricInfo, type BiometricInfo } from '../../platform/biometrics';
 import type { OnboardingStep } from '../../state/session';
@@ -105,7 +106,12 @@ export function CreatePin({
           Your PIN always works as well.
         </Text>
         <View style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: t.space.s8 }}>
-          <Icon name={bio.icon} size={96} color="brand" />
+          <SymbolView
+            name={bio.icon === 'face' ? 'faceid' : 'touchid'}
+            size={88}
+            tintColor={t.colors.brand}
+            fallback={<Icon name={bio.icon} size={72} color="brand" style={{ height: 88, lineHeight: 88 }} />}
+          />
         </View>
         {bioFailed ? (
           <Text variant="body" color="danger" accessibilityLiveRegion="polite" style={{ textAlign: 'center' }}>
@@ -138,8 +144,10 @@ export function CreatePin({
       <Text variant="body" color="ink2" accessibilityLiveRegion="polite">
         {first === null ? hint : 'The same 4 digits.'}
       </Text>
-      <PinPad value={entry} onChange={(v) => void change(v)} message={message} shakeKey={mismatch} disabled={busy} />
-      {busy ? <ActivityIndicator color={t.colors.brand} /> : null}
+      {/* Pinned to the bottom, so the keys stay put when the text above changes between the two entries. */}
+      <View style={{ flexGrow: 1, justifyContent: 'flex-end' }}>
+        <PinPad value={entry} onChange={(v) => void change(v)} message={message} shakeKey={mismatch} disabled={busy} />
+      </View>
     </>,
   );
 }

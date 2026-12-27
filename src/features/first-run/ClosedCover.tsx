@@ -1,5 +1,4 @@
 import * as Haptics from 'expo-haptics';
-import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, BackHandler, Easing } from 'react-native';
 import { useReduceMotion } from '../../platform/useReduceMotion';
@@ -62,7 +61,6 @@ export function ClosedCover() {
       accessibilityViewIsModal
       style={[{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backfaceVisibility: 'hidden' }, leaving]}
     >
-      <StatusBar style="light" />
       <CoverPage name={profile?.name ?? ''}>
         <Text variant="hero" accessibilityRole="header">
           It&apos;s yours, {greetingName(profile)}.

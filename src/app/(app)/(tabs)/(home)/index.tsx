@@ -8,6 +8,7 @@ import { useWaitingMessages } from '../../../../features/capture/useMessageInbox
 import { SyncBanner } from '../../../../features/sync/SyncBanner';
 import { TransactionRow } from '../../../../features/transactions/TransactionRow';
 import { useTransactions } from '../../../../features/transactions/useTransactions';
+import { isQuietBook } from '../../../../lib/first-run/quiet-book';
 import { greetingName, useSession } from '../../../../state/session';
 import { useTheme } from '../../../../theme';
 import { Amount, Banner, Button, Card, EmptyState, Icon, ListRow, Screen, SectionHeader, Text } from '../../../../ui';
@@ -25,7 +26,9 @@ function longDate(now = new Date()) {
 /** Account menu (Settings arrives in M6): a native action sheet on iOS, a Material dialog on Android. */
 function useAccountMenu() {
   const { profile, signOut } = useSession();
-  const message = `${profile?.email ?? 'You'} will need the password to sign in again. Data saved on this phone is removed.`;
+  const message = isQuietBook(profile?.email)
+    ? 'This test book has no password, so signing out erases it for good.'
+    : `${profile?.email ?? 'You'} will need the password to sign in again. Data saved on this phone is removed.`;
   return () => {
     if (Platform.OS === 'ios') {
       ActionSheetIOS.showActionSheetWithOptions(

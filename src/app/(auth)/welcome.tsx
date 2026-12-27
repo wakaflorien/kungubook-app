@@ -1,34 +1,32 @@
-import { useIsFocused, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Animated, Pressable, View, useWindowDimensions } from 'react-native';
 import { CoverPage } from '../../features/first-run/CoverPage';
 import { PLATE_LOGO } from '../../features/first-run/LabelPlate';
 import { OPENING, settle } from '../../features/first-run/motion';
-import { takeOpening } from '../../features/first-run/opening';
+import { isOpeningPending, skipOpening } from '../../features/first-run/opening';
 import { useStartBook } from '../../features/first-run/useStartBook';
 import { useReduceMotion } from '../../platform/useReduceMotion';
 import { useTheme } from '../../theme';
-import { mark } from '../../theme/mark';
+import { brandMark } from '../../theme/brandMark';
 import { Banner, Button, Logo, Text } from '../../ui';
 
-/** The K on the phone's own splash screen, in points. The opening starts from exactly that picture. */
-const SPLASH_LOGO = 110;
-const TILE = SPLASH_LOGO / 0.62;
+/** The K on the phone's own splash screen (`imageWidth` in app.config.ts): the opening starts from that picture. */
+const SPLASH_LOGO = 120;
+/** The logo's tile at that size, with LogoTile's proportions. */
+const TILE = SPLASH_LOGO / 0.56;
 
 /** Screen 20 · Welcome: the closed book, with an empty label waiting for a name. */
 export default function Welcome() {
   const t = useTheme();
   const router = useRouter();
-  const focused = useIsFocused();
   const { start, busy, failure } = useStartBook();
-  const [playing, setPlaying] = useState(takeOpening);
+  const [playing, setPlaying] = useState(isOpeningPending);
   const opening = useOpening(playing, () => setPlaying(false));
 
   return (
     <View style={{ flex: 1 }}>
-      {focused ? <StatusBar style="light" /> : null}
       <CoverPage
         name=""
         logoRef={opening.logoRef}
@@ -64,15 +62,26 @@ export default function Welcome() {
           onPress={opening.skip}
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
         >
+          {/* The splash screen's forest ground gives way to the cover, and stays behind only as the logo's tile. */}
+          <Animated.View
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: t.scheme === 'dark' ? brandMark.forestDark : brandMark.forest,
+              opacity: opening.ground,
+            }}
+          />
           <Animated.View style={opening.logoStyle}>
-            <Animated.View
+            <View
               style={{
                 position: 'absolute',
                 width: TILE,
                 height: TILE,
-                borderRadius: TILE * 0.23,
-                backgroundColor: mark.tile,
-                opacity: opening.travel,
+                borderRadius: TILE * 0.225,
+                backgroundColor: brandMark.forest,
               }}
             />
             <Logo size={SPLASH_LOGO} />
@@ -98,7 +107,10 @@ function useOpening(playing: boolean, onDone: () => void) {
     plate: new Animated.Value(0),
     panel: new Animated.Value(0),
   }));
+  // Measured again if the layout settles late: the logo is retargeted, the opening is not restarted.
+  const ready = spot !== null;
   const [travel] = useState(() => new Animated.Value(0));
+  const [ground] = useState(() => new Animated.Value(1));
 
   const onLayout = useCallback(() => {
     logoRef.current?.measureInWindow((x, y) => setSpot({ x: x + PLATE_LOGO / 2, y: y + PLATE_LOGO / 2 }));
@@ -110,7 +122,8 @@ function useOpening(playing: boolean, onDone: () => void) {
   });
 
   useEffect(() => {
-    if (!playing || !spot || reduce === null) return;
+    if (!playing || !ready || reduce === null) return;
+    skipOpening();
     if (reduce) {
       // Straight to the finished page: the splash screen gives way to it with no travel.
       done.current();
@@ -121,6 +134,7 @@ function useOpening(playing: boolean, onDone: () => void) {
       Animated.timing(value, { toValue: 1, ...m, easing: settle, useNativeDriver: true });
     const show = Animated.parallel([
       ...motion.bands.map((v, i) => to(v, { delay: i * OPENING.band.stagger, duration: OPENING.band.duration })),
+      Animated.timing(ground, { toValue: 0, ...OPENING.ground, useNativeDriver: true }),
       to(travel, OPENING.logo),
       to(motion.plate, OPENING.plate),
       to(motion.panel, OPENING.panel),
@@ -128,7 +142,7 @@ function useOpening(playing: boolean, onDone: () => void) {
     running.current = show;
     void SplashScreen.hideAsync().finally(() => show.start(() => done.current()));
     return () => show.stop();
-  }, [playing, spot, reduce, motion, travel]);
+  }, [playing, ready, reduce, motion, travel, ground]);
 
   const from = { x: width / 2, y: height / 2 };
   const target = spot ?? from;
@@ -136,7 +150,7 @@ function useOpening(playing: boolean, onDone: () => void) {
     onLayout,
     logoRef,
     motion,
-    travel,
+    ground,
     skip: () => running.current?.stop(),
     logoStyle: {
       position: 'absolute' as const,

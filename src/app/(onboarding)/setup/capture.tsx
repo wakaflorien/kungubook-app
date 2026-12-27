@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Animated, View } from 'react-native';
+import { Animated, View, useWindowDimensions } from 'react-native';
 import { useAccounts } from '../../../features/accounts/useAccounts';
 import { settle } from '../../../features/first-run/motion';
 import { StepScreen } from '../../../features/first-run/StepScreen';
@@ -63,6 +63,7 @@ export default function Capture() {
 
 function MessageToLine({ sample }: { sample: typeof MOMO }) {
   const t = useTheme();
+  const { fontScale } = useWindowDimensions();
   const reduce = useReduceMotion();
   const [write] = useState(() => new Animated.Value(0));
 
@@ -89,7 +90,7 @@ function MessageToLine({ sample }: { sample: typeof MOMO }) {
     ],
   });
   const later = { opacity: write.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 0, 1] }) };
-  const marked = { fontFamily: t.type.title3.fontFamily, backgroundColor: t.colors.brandSoft };
+  const marked = { fontFamily: t.type.title3.fontFamily, color: t.colors.brandStrong };
 
   return (
     <View style={{ gap: t.space.s3 }}>
@@ -125,7 +126,7 @@ function MessageToLine({ sample }: { sample: typeof MOMO }) {
           <Animated.View style={later}>
             <Tile icon="north_east" tone="out" />
           </Animated.View>
-          <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 130, gap: 2 }}>
+          <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 130 * Math.max(1, fontScale), gap: 2 }}>
             <Animated.View style={from(20, -70)}>
               <Text variant="row">{sample.who}</Text>
             </Animated.View>

@@ -1,5 +1,6 @@
 import { Stack } from 'expo-router';
-import type { ReactNode } from 'react';
+import { useHeaderHeight } from 'expo-router/react-navigation';
+import { useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
@@ -26,6 +27,11 @@ export interface FlowScreenProps {
 export function FlowScreen({ title, onBack, backIcon = 'back', top, children, footer, centered }: FlowScreenProps) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
+  // Short pages fill the visible part exactly. On iOS the bar and the home indicator lie over the scroll view,
+  // so a page as tall as the scroll view would push its last rows off the screen.
+  const [frame, setFrame] = useState(0);
+  const overlaid = Platform.OS === 'ios' ? headerHeight + (footer ? 0 : insets.bottom) : 0;
   const close = backIcon === 'close' && onBack;
 
   return (
@@ -38,7 +44,8 @@ export function FlowScreen({ title, onBack, backIcon = 'back', top, children, fo
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ flexGrow: 1 }}
+        onLayout={(e) => setFrame(e.nativeEvent.layout.height)}
+        contentContainerStyle={{ minHeight: Math.max(0, frame - overlaid) }}
       >
         {top}
         <View

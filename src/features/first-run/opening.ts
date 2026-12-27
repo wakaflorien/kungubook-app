@@ -4,14 +4,15 @@
  */
 let pending = true;
 
-/** The app started somewhere else (locked, or part-way through setup). */
+/** The opening has begun, or the app started somewhere else (locked, or part-way through setup). */
 export function skipOpening() {
   pending = false;
 }
 
-/** True the first time Welcome asks. */
-export function takeOpening(): boolean {
-  const play = pending;
-  pending = false;
-  return play;
+/**
+ * True until the opening begins. Reading it changes nothing: the navigator can mount Welcome twice
+ * on a cold start, and the copy that stays is the one that has to play.
+ */
+export function isOpeningPending(): boolean {
+  return pending;
 }
