@@ -37,6 +37,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   icon: './assets/icon.png',
   userInterfaceStyle: 'automatic',
   ios: {
+    // Icon Composer file: default, dark, clear and tinted looks from one set of layers.
+    icon: './assets/app.icon',
     bundleIdentifier: 'app.kungubook.mobile',
     supportsTablet: false,
     usesAppleSignIn: true,
@@ -50,9 +52,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Money data and waiting messages stay out of Google's cloud backup. Signing in downloads everything again.
     allowBackup: false,
     adaptiveIcon: {
-      backgroundColor: '#047857',
+      backgroundColor: '#0B3B2E',
       foregroundImage: './assets/android-icon-foreground.png',
-      backgroundImage: './assets/android-icon-background.png',
       monochromeImage: './assets/android-icon-monochrome.png',
     },
   },
@@ -66,9 +67,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-splash-screen',
       {
         image: './assets/splash-icon.png',
-        imageWidth: 160,
-        backgroundColor: '#F4F7F6',
-        dark: { backgroundColor: '#0A0F14' },
+        // Colours from src/theme/brandMark.ts. Same size and grounds as <Logo size={120} /> on the privacy cover (src/app/_layout.tsx).
+        imageWidth: 120,
+        backgroundColor: '#0B3B2E',
+        dark: { image: './assets/splash-icon.png', backgroundColor: '#072820' },
       },
     ],
     // Encrypted local cache (TRD §8). Needs a dev or store build; Expo Go uses plain SQLite.
@@ -76,7 +78,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ['expo-secure-store', { faceIDPermission: FACE_ID_REASON }],
     ['expo-local-authentication', { faceIDPermission: FACE_ID_REASON }],
     'expo-apple-authentication',
-    ['expo-notifications', { color: '#047857' }],
+    ['expo-notifications', { icon: './assets/notification-icon.png', color: '#047857' }],
     // Google sign-in: added once the OAuth client exists (README → Sign in with Google).
     ...(GOOGLE_IOS_URL_SCHEME
       ? [['@react-native-google-signin/google-signin', { iosUrlScheme: GOOGLE_IOS_URL_SCHEME }] as [string, object]]

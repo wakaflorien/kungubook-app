@@ -1,0 +1,47 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.0431,0.2314,0.1804,1"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.0275,0.1569,0.1255,1"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "name": "ridge",
+          "image-name": "ridge.svg",
+          "glass": true
+        },
+        {
+          "name": "stem",
+          "image-name": "stem.svg",
+          "glass": true
+        },
+        {
+          "name": "arm",
+          "image-name": "arm.svg",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.2
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

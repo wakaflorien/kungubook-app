@@ -11,6 +11,8 @@ export { EmptyState } from './EmptyState';
 export { Icon } from './Icon';
 export { IconButton } from './IconButton';
 export { ListRow, Tile } from './ListRow';
+export { Logo, LogoTile } from './Logo';
+export type { LogoProps } from './Logo';
 export type { TileTone } from './ListRow';
 export { Segmented } from './Segmented';
 export { Sheet } from './Sheet';
