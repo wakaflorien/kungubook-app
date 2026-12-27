@@ -150,13 +150,22 @@ export default function Accounts() {
       step="accounts"
       title="Where is your money today?"
       footer={
-        <Button
-          label={action}
-          variant={nothingYet ? 'secondary' : 'primary'}
-          block
-          loading={busy}
-          onPress={() => void next()}
-        />
+        <>
+          {/* Always here, so nothing jumps when the first balance is typed. */}
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text variant="sub" color="ink2">
+              Total today
+            </Text>
+            <Amount value={total} currency={currency} />
+          </View>
+          <Button
+            label={action}
+            variant={nothingYet ? 'secondary' : 'primary'}
+            block
+            loading={busy}
+            onPress={() => void next()}
+          />
+        </>
       }
     >
       <Text variant="body" color="ink2">
@@ -181,7 +190,11 @@ export default function Accounts() {
               divider={created.length + i > 0}
               stackWhenLarge
               title={r.name}
-              tile={r.initials ? { initials: r.initials } : { icon: r.icon }}
+              tile={{
+                ...(r.initials ? { initials: r.initials } : { icon: r.icon }),
+                // Filled in: this one goes in the book.
+                tone: amountFromText(values[r.key] ?? '', currency) === null ? 'neutral' : 'brand',
+              }}
               note={
                 r.key === 'bank' && !choosingBank ? (
                   <Pressable
@@ -235,13 +248,6 @@ export default function Accounts() {
         block
         onPress={() => router.push('/setup/add-account')}
       />
-
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text variant="row" color="ink2">
-          Total
-        </Text>
-        <Amount value={total} currency={currency} />
-      </View>
     </StepScreen>
   );
 }

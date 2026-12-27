@@ -186,7 +186,8 @@ function Navigator() {
           <Stack.Screen name="(auth)" options={{ animation: isOpeningPending() ? 'none' : 'default' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'onboarding'}>
-          <Stack.Screen name="(onboarding)" />
+          {/* The same book on both sides, so it stays put while the page around it changes. */}
+          <Stack.Screen name="(onboarding)" options={{ animation: 'fade' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'locked'}>
           <Stack.Screen name="(locked)" options={{ animation: 'fade' }} />

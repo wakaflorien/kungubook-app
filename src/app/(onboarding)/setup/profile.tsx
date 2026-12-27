@@ -8,6 +8,7 @@ import { StepScreen } from '../../../features/first-run/StepScreen';
 import { useMe, useUpdateMe } from '../../../features/me/useMe';
 import { authErrorMessage } from '../../../lib/auth/auth-service';
 import { typedName } from '../../../lib/first-run/quiet-book';
+import { haptic } from '../../../platform/haptics';
 import { useSession } from '../../../state/session';
 import { useTheme } from '../../../theme';
 import { Banner, Button, Input, Select, Text } from '../../../ui';
@@ -102,6 +103,7 @@ function ProfileForm({ initial }: { initial: { name: string; country: string; cu
         week_starts_on: Number(weekStart),
       });
       await setProfile({ name: user.display_name ?? name.trim(), email: user.email });
+      haptic.snap();
       await goToStep('accounts');
       router.push('/setup/accounts');
     } catch (e) {

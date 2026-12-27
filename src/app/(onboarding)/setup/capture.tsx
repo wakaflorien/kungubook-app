@@ -1,9 +1,10 @@
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Animated, View, useWindowDimensions } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, Pressable, View, useWindowDimensions } from 'react-native';
 import { useAccounts } from '../../../features/accounts/useAccounts';
 import { settle } from '../../../features/first-run/motion';
 import { StepScreen } from '../../../features/first-run/StepScreen';
+import { haptic } from '../../../platform/haptics';
 import { useReduceMotion } from '../../../platform/useReduceMotion';
 import { useSession } from '../../../state/session';
 import { useTheme } from '../../../theme';
@@ -67,19 +68,34 @@ function MessageToLine({ sample }: { sample: typeof MOMO }) {
   const reduce = useReduceMotion();
   const [write] = useState(() => new Animated.Value(0));
 
+  const running = useRef<Animated.CompositeAnimation | null>(null);
+
+  const play = useCallback(
+    (delay: number) => {
+      write.setValue(0);
+      running.current = Animated.timing(write, {
+        toValue: 1,
+        duration: reduce ? 0 : 420,
+        delay: reduce ? 0 : delay,
+        easing: settle,
+        useNativeDriver: true,
+      });
+      running.current.start();
+    },
+    [reduce, write],
+  );
+
   useEffect(() => {
     if (reduce === null) return;
-    const run = Animated.timing(write, {
-      toValue: 1,
-      duration: reduce ? 0 : 420,
-      // Long enough to see the message first, once the screen has slid in.
-      delay: reduce ? 0 : 620,
-      easing: settle,
-      useNativeDriver: true,
-    });
-    run.start();
-    return () => run.stop();
-  }, [reduce, write]);
+    // Long enough to see the message first, once the screen has slid in.
+    play(620);
+    return () => running.current?.stop();
+  }, [reduce, play]);
+
+  const replay = () => {
+    haptic.tick();
+    play(0);
+  };
 
   // The words leave the message above and land on their place in the line.
   const from = (x: number, y: number) => ({
@@ -96,17 +112,20 @@ function MessageToLine({ sample }: { sample: typeof MOMO }) {
     <View style={{ gap: t.space.s3 }}>
       <View style={{ gap: 6 }}>
         <Text variant="sub" color="ink2">
-          Example message from {sample.from}
+          Example from {sample.from}.{reduce === false ? ' Tap to replay.' : ''}
         </Text>
-        <View
-          style={{
-            backgroundColor: t.colors.surface2,
+        <Pressable
+          accessibilityRole={reduce === false ? 'button' : 'text'}
+          disabled={reduce !== false}
+          onPress={replay}
+          style={({ pressed }) => ({
+            backgroundColor: pressed ? t.colors.brandSoft : t.colors.surface2,
             borderRadius: t.radius.lg,
             borderBottomLeftRadius: 5,
             paddingVertical: 11,
             paddingHorizontal: 14,
             maxWidth: 330,
-          }}
+          })}
         >
           <Text variant="row">
             {sample.parts.map((part, i) => (
@@ -115,7 +134,7 @@ function MessageToLine({ sample }: { sample: typeof MOMO }) {
               </Text>
             ))}
           </Text>
-        </View>
+        </Pressable>
       </View>
       <Card>
         <View
