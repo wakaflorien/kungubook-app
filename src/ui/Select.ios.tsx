@@ -1,8 +1,9 @@
-import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
+import { Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { labelsHidden, pickerStyle, tag, tint } from '@expo/ui/swift-ui/modifiers';
 import { View } from 'react-native';
 import { useTheme } from '../theme';
 import type { SelectProps } from './Select';
+import { SwiftHost } from './SwiftHost';
 import { Text } from './Text';
 
 /**
@@ -30,7 +31,7 @@ export function Select<T extends string>({ label, value, options, onChange, help
         <Text variant="body" style={{ flex: 1 }} numberOfLines={1}>
           {label}
         </Text>
-        <Host matchContents>
+        <SwiftHost matchContents>
           <Picker
             label={label}
             selection={value}
@@ -43,7 +44,7 @@ export function Select<T extends string>({ label, value, options, onChange, help
               </SwiftText>
             ))}
           </Picker>
-        </Host>
+        </SwiftHost>
       </View>
       {help ? (
         <Text variant="sub" color="ink2">

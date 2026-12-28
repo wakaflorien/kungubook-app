@@ -1,18 +1,11 @@
 import { Stack } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  TextInput,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { Keyboard, Platform, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import { HeaderActions } from './nativeHeader';
+import { useKeyboardCover } from './useKeyboardCover';
 
 export interface FlowScreenProps {
   title: string;
@@ -40,20 +33,12 @@ export function FlowScreen({ title, onBack, backIcon = 'back', top, children, fo
   // so a page as tall as the scroll view would push its last rows off the screen.
   const [frame, setFrame] = useState(0);
   const overlaid = Platform.OS === 'ios' ? headerHeight + (footer ? 0 : insets.bottom) : 0;
-  const { scroll, onScroll, typing } = useKeyboardRoom(Platform.OS === 'ios' ? headerHeight : 0);
-  // In a sheet the page starts lower than the screen does, which the keyboard's height has to be corrected for.
-  const { height: screen } = useWindowDimensions();
-  const [page, setPage] = useState(screen);
+  const covered = useKeyboardCover();
+  const { scroll, onScroll, onResize } = useFieldInView(Platform.OS === 'ios' ? headerHeight : 0);
   const close = backIcon === 'close' && onBack;
 
   return (
-    <KeyboardAvoidingView
-      // On Android too: the app draws edge to edge, so the system no longer shrinks the page for the keyboard.
-      behavior="padding"
-      keyboardVerticalOffset={Math.max(0, screen - page)}
-      onLayout={(e) => setPage(e.nativeEvent.layout.height)}
-      style={{ flex: 1, backgroundColor: t.colors.bg }}
-    >
+    <View style={{ flex: 1, backgroundColor: t.colors.bg, paddingBottom: covered }}>
       <Stack.Screen options={{ title, headerBackVisible: !close }} />
       {close ? <HeaderActions left={[{ sf: 'xmark', icon: 'close', label: 'Close', onPress: close }]} /> : null}
       <ScrollView
@@ -62,7 +47,10 @@ export function FlowScreen({ title, onBack, backIcon = 'back', top, children, fo
         scrollEventThrottle={32}
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        onLayout={(e) => setFrame(e.nativeEvent.layout.height)}
+        onLayout={(e) => {
+          setFrame(e.nativeEvent.layout.height);
+          onResize();
+        }}
         contentContainerStyle={{ minHeight: Math.max(0, frame - overlaid) }}
       >
         {top}
@@ -84,7 +72,7 @@ export function FlowScreen({ title, onBack, backIcon = 'back', top, children, fo
             paddingHorizontal: t.space.s4,
             paddingTop: t.space.s3,
             // The keyboard covers the home indicator, so its room goes to the page.
-            paddingBottom: typing ? t.space.s3 : Math.max(insets.bottom, t.space.s4),
+            paddingBottom: covered !== undefined ? t.space.s3 : Math.max(insets.bottom, t.space.s4),
             gap: t.space.s2,
             borderTopWidth: 1,
             borderTopColor: t.colors.line,
@@ -94,7 +82,7 @@ export function FlowScreen({ title, onBack, backIcon = 'back', top, children, fo
           {footer}
         </View>
       ) : null}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -102,15 +90,16 @@ export function FlowScreen({ title, onBack, backIcon = 'back', top, children, fo
 const UNDER_FIELD = 40;
 
 /** Keeps the field being typed in above the keyboard and the pinned button. */
-function useKeyboardRoom(headerHeight: number) {
+function useFieldInView(headerHeight: number) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const offset = useRef(0);
-  const [typing, setTyping] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  useEffect(() => {
-    const ios = Platform.OS === 'ios';
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const showField = () => {
+  // The keyboard makes the page smaller, also when a taller one replaces it. Measured once that has settled:
+  // before that, the page can't scroll far enough yet.
+  const showField = useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
       const page = scroll.current;
       const field = TextInput.State.currentlyFocusedInput();
       if (!page || !field) return;
@@ -123,25 +112,21 @@ function useKeyboardRoom(headerHeight: number) {
           if (by > 0) page.scrollTo({ y: offset.current + by });
         });
       });
-    };
-    const subs = [
-      Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () => setTyping(true)),
-      Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setTyping(false)),
-      Keyboard.addListener('keyboardDidShow', () => {
-        // Android sends this while the page is still shrinking, so measure once it has settled.
-        if (ios) showField();
-        else timer = setTimeout(showField, 120);
-      }),
-    ];
-    return () => {
-      clearTimeout(timer);
-      subs.forEach((s) => s.remove());
-    };
+    }, 120);
   }, [headerHeight]);
+
+  useEffect(() => {
+    // Going to another field can leave the page the same size.
+    const sub = Keyboard.addListener('keyboardDidShow', showField);
+    return () => {
+      clearTimeout(timer.current);
+      sub.remove();
+    };
+  }, [showField]);
 
   return {
     scroll,
-    typing,
+    onResize: showField,
     onScroll: (e: { nativeEvent: { contentOffset: { y: number } } }) => {
       offset.current = e.nativeEvent.contentOffset.y;
     },
