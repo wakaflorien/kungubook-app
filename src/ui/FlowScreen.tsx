@@ -48,7 +48,8 @@ export function FlowScreen({ title, onBack, backIcon = 'back', top, children, fo
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      // On Android too: the app draws edge to edge, so the system no longer shrinks the page for the keyboard.
+      behavior="padding"
       keyboardVerticalOffset={Math.max(0, screen - page)}
       onLayout={(e) => setPage(e.nativeEvent.layout.height)}
       style={{ flex: 1, backgroundColor: t.colors.bg }}

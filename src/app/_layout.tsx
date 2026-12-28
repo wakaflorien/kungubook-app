@@ -176,10 +176,19 @@ function Navigator() {
     };
   }, [t]);
 
+  const statusBar = t.scheme === 'dark' || coverClosed || onSplash ? 'light' : 'dark';
+
   return (
     <NavigationThemeProvider value={navigationTheme}>
-      <StatusBar style={t.scheme === 'dark' || coverClosed || onSplash ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.bg } }}>
+      <StatusBar style={statusBar} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: t.colors.bg },
+          // On Android a screen without its own style can fall back to white icons, whatever the theme.
+          statusBarStyle: Platform.OS === 'android' ? statusBar : undefined,
+        }}
+      >
         <Stack.Protected guard={status === 'signedOut'}>
           {/* On a cold start Welcome takes over from the splash screen in place, with no slide. */}
           <Stack.Screen name="(auth)" options={{ animation: onSplash ? 'none' : 'default' }} />
@@ -192,7 +201,13 @@ function Navigator() {
           <Stack.Screen name="(locked)" options={{ animation: 'fade' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'ready'}>
-          <Stack.Screen name="(app)" options={{ animation: 'fade', statusBarStyle: coverClosed ? 'light' : 'auto' }} />
+          <Stack.Screen
+            name="(app)"
+            options={{
+              animation: 'fade',
+              statusBarStyle: Platform.OS === 'android' ? statusBar : coverClosed ? 'light' : 'auto',
+            }}
+          />
         </Stack.Protected>
       </Stack>
       {coverClosed ? <ClosedCover /> : null}
