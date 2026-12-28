@@ -11,6 +11,8 @@ android {
   defaultConfig {
     versionCode 1
     versionName '1.0.0'
+    // Release builds shrink the code and stop at classes they can't find.
+    consumerProguardFiles 'proguard-rules.pro'
   }
 }
 
