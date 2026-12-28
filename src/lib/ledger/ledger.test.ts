@@ -1,15 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  balanceEffect,
-  dayKey,
-  effectOfChange,
-  groupByDay,
-  periodRange,
-  splitProblem,
-  startOfDay,
-  totals,
-  type LedgerRow,
-} from '.';
+import { balanceEffect, dayKey, groupByDay, periodRange, splitProblem, startOfDay, totals, type LedgerRow } from '.';
 
 const row = (r: Partial<LedgerRow>): LedgerRow => ({
   account_id: 'momo',
@@ -36,15 +26,6 @@ describe('balance effects', () => {
     const out = row({ account_id: 'bk', amount: 200_000, transfer_group_id: 'g' });
     const inn = row({ account_id: 'momo', kind: 'in', amount: 200_000, transfer_group_id: 'g' });
     expect({ ...balanceEffect(out), ...balanceEffect(inn) }).toEqual({ bk: -200_000, momo: 200_000 });
-  });
-
-  it('gives the net effect of an edit, a move and a delete', () => {
-    const before = row({ amount: 10_000 });
-    expect(effectOfChange(before, { ...before, amount: 12_000 })).toEqual({ momo: -2_000 });
-    expect(effectOfChange(before, { ...before, account_id: 'cash' })).toEqual({ momo: 10_000, cash: -10_000 });
-    expect(effectOfChange(before, null)).toEqual({ momo: 10_000 });
-    expect(effectOfChange(null, before)).toEqual({ momo: -10_000 });
-    expect(effectOfChange(before, { ...before, note: 'same money' } as LedgerRow)).toEqual({});
   });
 });
 

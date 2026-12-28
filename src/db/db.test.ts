@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import * as seed from '../../mocks/seed';
 import { recordReceived } from '../features/capture/received';
 import { messageCapture, tidyName } from '../features/capture/useCapture';
+import { totals } from '../lib/ledger';
 import { matchAccount, parseMessage } from '../lib/parsers';
 import type { StatementRow } from '../lib/statements/types';
 import { MIGRATIONS, migrate, type SqlDriver } from './driver';
 import { createRepositories, type Txn } from './repositories';
+import * as seed from './sampleLedger';
 import { createLocalStore } from './store';
 import { databaseBeforeLocalBalances, nodeDriver } from './testing';
 
@@ -133,6 +134,116 @@ describe('upgrading from the version that synced', () => {
   });
 });
 
+describe('upgrading to real columns', () => {
+  /** A database as part of the version before: calculated balances, rows still JSON (schema step 3). */
+  const jsonRows = async (rows: Parameters<typeof databaseBeforeLocalBalances>[0]) => {
+    const driver = await databaseBeforeLocalBalances(rows);
+    await driver.exec(`${MIGRATIONS[2]} PRAGMA user_version = 3;`);
+    return driver;
+  };
+  const row = (id: string, over: object = {}) => ({
+    id,
+    account_id: MOMO,
+    kind: 'out',
+    amount: 10_000,
+    fee: 0,
+    currency: 'RWF',
+    status: 'confirmed',
+    source: 'manual',
+    occurred_at: '2026-11-18T08:00:00.000Z',
+    ...over,
+  });
+
+  it('keeps every row, in order, with every field', async () => {
+    const full = row('full', {
+      fee: 100,
+      category_id: FOOD,
+      contact_id: 'contact',
+      project_id: 'project',
+      counterparty_text: 'École du Rwanda',
+      note: "It's 50% off",
+      reference: 'REF-1',
+      balance_after: -500,
+      source_hash: 'hash',
+      transfer_group_id: null,
+      split_parent_id: null,
+      has_parts: true,
+      import_id: 'import',
+      rule_id: 'rule',
+      merged_into_id: null,
+      created_at: '2026-11-18T08:00:01.000Z',
+      updated_at: '2026-11-18T08:00:02.000Z',
+      deleted_at: null,
+      version: 7,
+    });
+    const driver = await jsonRows({
+      accounts: [
+        ...seed.accounts,
+        { id: 'closed', type: 'card', name: 'Closed', currency: 'USD', archived: true, include_in_total: false },
+        { id: 'gone', type: 'cash', name: 'Gone', currency: 'RWF', deleted_at: '2026-11-01T00:00:00.000Z' },
+      ] as never,
+      categories: seed.categories as never,
+      transactions: [
+        full,
+        row('part', { ...full, id: 'part', split_parent_id: 'full', has_parts: false }),
+        row('deleted', { deleted_at: '2026-11-18T09:00:00.000Z' }),
+        ...(seed.transactions as never[]),
+      ],
+    });
+    const saved = async (table: string) =>
+      (await driver.all<{ json: string }>(`SELECT json FROM ${table} ORDER BY rowid`)).map(
+        (r) => JSON.parse(r.json) as Record<string, unknown> & { id: string },
+      );
+    const before = {
+      accounts: await saved('accounts'),
+      categories: await saved('categories'),
+      transactions: await saved('transactions'),
+    };
+
+    const { store, transactions } = open(driver);
+    for (const table of ['accounts', 'categories', 'transactions'] as const) {
+      const ids = (await store.read<{ id: string }>(`SELECT id FROM ${table} ORDER BY rowid`)).map((r) => r.id);
+      expect(ids).toEqual(before[table].map((r) => r.id));
+      for (const old of before[table]) {
+        // Worked out when it is read: `amount_base` from the amount, `pending_count` from the rows waiting.
+        const { amount_base: _a, pending_count: _p, ...fields } = old;
+        expect(await store.getRow(table, old.id)).toMatchObject(fields);
+      }
+    }
+    expect((await transactions.list({ q: 'école' })).map((i) => i.txn.id)).toEqual(['full']);
+    expect(await driver.all(`SELECT name FROM sqlite_master WHERE name LIKE 'old_%'`)).toEqual([]);
+    expect(await driver.all('PRAGMA foreign_key_check')).toEqual([]);
+    expect(await driver.all('SELECT * FROM sync_outbox')).toEqual([]);
+  });
+
+  it('keeps payments whose account or category is missing, and a message saved twice', async () => {
+    const d = open(
+      await jsonRows({
+        accounts: seed.accounts as never,
+        categories: seed.categories as never,
+        transactions: [
+          row('no-account', { account_id: 'missing' }),
+          row('no-category', { category_id: 'missing' }),
+          row('first', { source_hash: 'same' }),
+          row('second', { source_hash: 'same' }),
+        ],
+      }),
+    );
+    expect((await d.transactions.list()).map((i) => i.txn.id).sort()).toEqual([
+      'first',
+      'no-account',
+      'no-category',
+      'second',
+    ]);
+    expect((await d.transactions.get('no-category'))!.category).toBeNull();
+    expect((await d.transactions.get('first'))!.txn.source_hash).toBe('same');
+    expect((await d.transactions.get('second'))!.txn.source_hash).toBeNull();
+    // The stand-in account isn't listed and isn't in the total.
+    expect((await d.accounts.list()).map((a) => a.id)).not.toContain('missing');
+    expect((await d.accounts.total()).amount).toBe(3_480_000);
+  });
+});
+
 describe('a new book', () => {
   it('starts with the standard categories and works with no server', async () => {
     const driver = nodeDriver();
@@ -249,13 +360,11 @@ describe('transfers', () => {
     const after = await a.transactions.totals(month);
     expect([after.income, after.spending]).toEqual([before.income, before.spending]);
     expect((await localBalances(a)).byId).toMatchObject({ [BK]: 1_240_000 - 50_500, [MOMO]: 412_400 + 50_000 });
-    const readLegs = async () =>
-      (
-        await a.store.read<{ json: string }>(
-          'SELECT json FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL ORDER BY kind DESC',
-          [group],
-        )
-      ).map((r) => JSON.parse(r.json) as Txn);
+    const readLegs = () =>
+      a.store.read<Txn>(
+        'SELECT * FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL ORDER BY kind DESC',
+        [group],
+      );
     const legs = await readLegs();
     expect(legs.map((l) => [l.kind, l.amount, l.fee])).toEqual([
       ['out', 50_000, 500],
@@ -391,6 +500,20 @@ describe('pasting a message', () => {
     const second = await read(a, ALINE);
     await a.transactions.createFromMessage(second.draft, second.message);
     expect(await a.transactions.messageText([saved.id])).toBeNull();
+  });
+
+  it('undoes a delete after the same message was saved again, keeping both', async () => {
+    const a = await device();
+    const draft = { account_id: MOMO, kind: 'out' as const, amount: 700, occurred_at: '2026-11-18T09:00:00.000Z' };
+    const message = { source: 'paste' as const, text: 'Paid 700', source_hash: 'message-1' };
+    const first = await a.transactions.createFromMessage(draft, message);
+    const removed = await a.transactions.remove(first.id);
+    const second = await a.transactions.createFromMessage(draft, message);
+    await a.transactions.restore(removed);
+    expect((await a.transactions.get(first.id))!.txn.source_hash).toBeNull();
+    expect((await a.transactions.get(second.id))!.txn.source_hash).toBe('message-1');
+    // The database itself refuses to save one message twice.
+    await expect(a.transactions.createFromMessage(draft, message)).rejects.toThrow(/UNIQUE/);
   });
 
   it('tidies names written in capitals', () => {
@@ -627,6 +750,36 @@ describe('new accounts', () => {
 });
 
 describe('activity filters and search', () => {
+  it('adds up the same totals as the shared ledger rules', async () => {
+    const a = await device();
+    await a.transactions.create({
+      account_id: MOMO,
+      kind: 'out',
+      amount: 900,
+      fee: 20,
+      occurred_at: '2026-11-18T09:00:00.000Z',
+    });
+    const usd = await a.accounts.create({ name: 'Dollars', type: 'bank', currency: 'USD' });
+    await a.transactions.create({ account_id: usd.id, kind: 'in', amount: 5, occurred_at: '2026-11-18T09:00:00.000Z' });
+    const whole = await a.transactions.create({
+      account_id: BK,
+      kind: 'out',
+      amount: 300,
+      occurred_at: '2026-11-18T09:00:00.000Z',
+    });
+    await a.transactions.split(whole.id, [
+      { amount: 100, category_id: FOOD },
+      { amount: 200, category_id: seed.categoryId(2) },
+    ]);
+    const rows = await a.store.read<Txn>(
+      `SELECT *, CASE currency WHEN 'RWF' THEN amount END AS amount_base FROM transactions WHERE deleted_at IS NULL`,
+    );
+    const { income, spending } = await a.transactions.totals();
+    expect({ income, spending }).toEqual(totals(rows));
+    // Part of a split, found by its category.
+    expect((await a.transactions.totals({ categoryId: FOOD })).spending).toBe(100);
+  });
+
   it('filters by direction, account, status and search text', async () => {
     const a = await device();
     const names = async (f: Parameters<typeof a.transactions.list>[0]) =>

@@ -1,8 +1,8 @@
 /**
  * `pnpm mock` — the local API for development.
  *
- *   :4010  stateful layer: the MSW handlers in mocks/handlers.ts (auth, me, settings, devices, accounts,
- *          transactions) answer from an in-memory database, so sign-up, new accounts and so on are remembered.
+ *   :4010  stateful layer: the MSW handlers in mocks/handlers.ts (auth, me, devices)
+ *          answer from an in-memory database, so sign-ups and changes are remembered.
  *   :4011  Prism, serving src/api/openapi.yaml; every route the handlers don't cover is forwarded here.
  *
  * State lives in memory until the server stops. The seeded demo user is keza@example.com / kungubook-demo.

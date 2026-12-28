@@ -44,6 +44,7 @@ const host: DatabaseHost<SQLite.SQLiteDatabase> = {
     await db.execAsync(`
       SELECT count(*) FROM sqlite_master;
       PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS cache (
         key TEXT PRIMARY KEY NOT NULL,
         json TEXT NOT NULL,

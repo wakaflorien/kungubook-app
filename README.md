@@ -44,22 +44,22 @@ The seeded demo user is `keza@example.com` / `kungubook-demo` (fictional, mock o
 
 `pnpm mock` runs two layers (scripts/mock-server.ts):
 
-| Port | What answers                                                                                                                                                                                                                                                                                     |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 4010 | **Stateful** MSW handlers from `mocks/handlers.ts`: auth (sign-up, sign-in, Apple/Google, refresh with rotation, logout, password reset, verify password), `/me`, `/me/settings`, `/me/devices`, accounts and transactions. New users, accounts and edits are remembered until the server stops. |
-| 4011 | Prism on `src/api/openapi.yaml` for every other route (loans, net worth, …), returning the spec's examples.                                                                                                                                                                                      |
+| Port | What answers                                                                                                                                                                                                                                                                       |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 4010 | **Stateful** MSW handlers from `mocks/handlers.ts`: auth (sign-up, sign-in, Apple/Google, refresh with rotation, logout, password reset, verify password), `/me` and `/me/devices`. New users and edits are remembered until the server stops. It has no accounts or transactions. |
+| 4011 | Prism on `src/api/openapi.yaml` for the few routes left (`/health`, removing a device), returning the spec's examples.                                                                                                                                                             |
 
 Mock-only test values: the password-reset link token is `mock-reset-token` (open `kungubook://reset-password?token=mock-reset-token`); Apple and Google tokens are accepted as-is. `pnpm mock:prism` runs plain Prism on 4010 instead.
 
 ### Insomnia collection
 
-Run `pnpm api:insomnia` to write `api-collections/insomnia.json`: every route in the spec (111 requests, one folder per tag). The file stays on your machine (git ignores it). In Insomnia, choose **Import** and pick the file, then select an environment:
+Run `pnpm api:insomnia` to write `api-collections/insomnia.json`: every route in the spec (15 requests, one folder per tag). The file stays on your machine (git ignores it). In Insomnia, choose **Import** and pick the file, then select an environment:
 
 - **Mock (localhost)**: `http://localhost:4010`.
 - **Mock (Android emulator)**: `http://10.0.2.2:4010`.
 - **Staging (not live yet)**: a placeholder for the real API.
 
-Start `pnpm mock`, then send any request. You don't need to sign in first: `access_token` runs **Auth → Sign in** with the demo user (`keza@example.com` / `kungubook-demo`, set in the base environment) and runs it again once the token is 14 minutes old. Path IDs (`account_id`, `transaction_id`, …) are environment variables; the defaults point at Keza's seed data. Query parameters are listed but turned off.
+Start `pnpm mock`, then send any request. You don't need to sign in first: `access_token` runs **Auth → Sign in** with the demo user (`keza@example.com` / `kungubook-demo`, set in the base environment) and runs it again once the token is 14 minutes old. Path IDs (`device_id`) are environment variables. Query parameters are listed but turned off.
 
 The collection is generated from `src/api/openapi.yaml`; don't edit the file by hand. When the backend publishes its spec, run `pnpm api:sync` and then `pnpm api:insomnia`, and re-import the file: it replaces this collection. Edits you make inside Insomnia are lost when you re-import.
 
@@ -70,8 +70,8 @@ Screens read and write the local database (`src/db`) through the repositories, n
 - **Balances** are worked out on every read: the opening balance plus the confirmed transactions, with the rules in `src/lib/ledger`. Transfers are two legs that move balances but never income or spending; split parts replace their parent in totals; items in Review count nowhere.
 - **Other currencies** are left out of the total, income and spending while there are no exchange rates (M6). The app says when an account is left out.
 - **Categories**: a new book starts with the 20 in `src/db/categories.ts`.
-- **Upgrades** are numbered steps in `src/db/driver.ts`, each in one transaction: if one fails, the ledger stays as it was. Step 3 converts a book from the version that synced. Every account keeps the balance it showed, including changes that hadn't been sent.
-- Nothing syncs. The mock still has its sync endpoints until the server's copy of the ledger is removed (step 7 of `../docs/07-remaining-tasks.md`).
+- **Upgrades** are numbered steps in `src/db/driver.ts`, each in one transaction: if one fails, the ledger stays as it was. Step 3 converts a book from the version that synced. Every account keeps the balance it showed, including changes that hadn't been sent. Step 4 moves every row from JSON into real columns.
+- **Nothing syncs.** `sync_outbox` is there for later and stays empty. The row types are in `src/db/types.ts`, not in the API.
 
 ## Security model (M1)
 
@@ -83,17 +83,17 @@ Screens read and write the local database (`src/db`) through the repositories, n
 
 ## Scripts
 
-| Script                             | What it does                                                                                                                                     |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pnpm start` / `ios` / `android`   | Expo dev server                                                                                                                                  |
-| `pnpm mock`                        | Mock API on port 4010 (stateful handlers, Prism for the rest)                                                                                    |
-| `pnpm lint` · `typecheck` · `test` | ESLint, `tsc --noEmit`, Vitest                                                                                                                   |
-| `pnpm format` / `format:check`     | Prettier                                                                                                                                         |
-| `pnpm api:sync`                    | Copies the spec (`SPEC_PATH`, default `../docs/openapi.yaml`, or `API_SPEC_URL`) to `src/api/openapi.yaml` and regenerates `src/api/schema.d.ts` |
-| `pnpm api:sync --check`            | Fails if `schema.d.ts` is out of date (CI)                                                                                                       |
-| `pnpm api:insomnia`                | Builds a local Insomnia collection, `api-collections/insomnia.json`, from the spec (not committed)                                               |
-| `pnpm tokens`                      | `../design/tokens.json` (or `TOKENS_PATH`) → `src/theme/tokens.ts`                                                                               |
-| `pnpm doctor`                      | `expo-doctor`: checks dependency versions against the SDK                                                                                        |
+| Script                             | What it does                                                                                                                                                           |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm start` / `ios` / `android`   | Expo dev server                                                                                                                                                        |
+| `pnpm mock`                        | Mock API on port 4010 (stateful handlers, Prism for the rest)                                                                                                          |
+| `pnpm lint` · `typecheck` · `test` | ESLint, `tsc --noEmit`, Vitest                                                                                                                                         |
+| `pnpm format` / `format:check`     | Prettier                                                                                                                                                               |
+| `pnpm api:sync`                    | Copies the account routes of the spec (`SPEC_PATH`, default `../docs/openapi.yaml`, or `API_SPEC_URL`) to `src/api/openapi.yaml` and regenerates `src/api/schema.d.ts` |
+| `pnpm api:sync --check`            | Fails if `schema.d.ts` is out of date (CI)                                                                                                                             |
+| `pnpm api:insomnia`                | Builds a local Insomnia collection, `api-collections/insomnia.json`, from the spec (not committed)                                                                     |
+| `pnpm tokens`                      | `../design/tokens.json` (or `TOKENS_PATH`) → `src/theme/tokens.ts`                                                                                                     |
+| `pnpm doctor`                      | `expo-doctor`: checks dependency versions against the SDK                                                                                                              |
 
 The generated files (`src/api/openapi.yaml`, `src/api/schema.d.ts` and `src/theme/tokens.ts`) are committed, so this repo builds without the parent folder. Re-run `pnpm api:sync` (then `pnpm api:insomnia`) or `pnpm tokens` after changing `../docs/openapi.yaml` or `../design/tokens.json`, then commit the result.
 
@@ -131,7 +131,7 @@ src/platform/       native adapters: secure store, biometrics, encrypted SQLite 
 src/state/          session state machine (signedOut → onboarding → locked ⇄ ready)
 src/config/         env (APP_ENV → base URL), the app's services (API client, auth, PIN lock) and data (the ledger)
 src/features/       screens' building blocks and hooks: accounts, transactions, ledger, auth, me, security
-mocks/              seed (Keza Uwase) + stateful MSW handlers and sync (tests and `pnpm mock`)
+mocks/              seed (Keza Uwase) + stateful MSW handlers (tests and `pnpm mock`)
 scripts/            api-sync, insomnia, tokens, mock-server
 api-collections/    local Insomnia collection from pnpm api:insomnia (git-ignored)
 ```

@@ -1,42 +1,21 @@
 /**
  * Stateful MSW handlers for the flows where the mock must remember changes:
- * sign-up and sign-in, the signed-in user, settings, devices, accounts and transactions.
+ * sign-up and sign-in, the signed-in user and their devices. The ledger is only on the phone.
  *
  * Used by Vitest (msw/node) and by the local mock server (`pnpm mock`, scripts/mock-server.ts),
  * which sends every other route to Prism. Several users can exist; Keza Uwase is seeded.
  */
 import { http, HttpResponse } from 'msw';
-import type { Account, Transaction, components } from '../src/api';
-import { createChangeLog, pull, push, touch, type ChangeLog, type SyncTable } from './sync';
-import {
-  categories,
-  makeCategories,
-  DEMO_EMAIL,
-  DEMO_PASSWORD,
-  DEMO_RESET_TOKEN,
-  accounts,
-  accountsTotal,
-  defaultSettings,
-  transactions,
-  user as kezaUser,
-} from './seed';
+import type { components } from '../src/api';
+import { DEMO_EMAIL, DEMO_PASSWORD, DEMO_RESET_TOKEN, user as kezaUser } from './seed';
 
 type User = components['schemas']['User'];
 type UserInput = components['schemas']['UserInput'];
-type Settings = components['schemas']['Settings'];
-type SettingsInput = components['schemas']['SettingsInput'];
-type AccountInput = components['schemas']['AccountInput'];
-type TransactionInput = components['schemas']['TransactionInput'];
 type Device = components['schemas']['Device'];
-type Category = components['schemas']['Category'];
 
 export interface MockUser {
   user: User;
   password: string;
-  settings: Settings;
-  accounts: Account[];
-  categories: Category[];
-  transactions: Transaction[];
   devices: Device[];
 }
 
@@ -49,8 +28,6 @@ export interface MockDb {
   refreshTokens: Map<string, string>;
   /** Requests below this X-App-Version get 426. */
   minAppVersion: string;
-  /** Every row write, for /sync/pull cursors. */
-  log: ChangeLog;
 }
 
 export const KEZA_ID = kezaUser.id;
@@ -59,16 +36,9 @@ export function createMockDb(): MockDb {
   const keza: MockUser = {
     user: structuredClone(kezaUser),
     password: DEMO_PASSWORD,
-    settings: defaultSettings(),
-    accounts: structuredClone(accounts),
-    categories: structuredClone(categories),
-    transactions: structuredClone(transactions),
     devices: [],
   };
-  const log = createChangeLog();
-  for (const r of [...keza.accounts, ...keza.categories, ...keza.transactions]) touch(log, r.id!);
   return {
-    log,
     users: new Map([[KEZA_ID, keza]]),
     accessTokens: new Map([['mock-access-1', KEZA_ID]]),
     refreshTokens: new Map([['mock-refresh-1', KEZA_ID]]),
@@ -135,14 +105,8 @@ export function createHandlers(baseUrl: string, db: MockDb = createMockDb()) {
         created_at: nowIso(),
       },
       password,
-      settings: defaultSettings(),
-      accounts: [],
-      // Every new user starts with the default categories (the backend seeds them).
-      categories: makeCategories((n) => sequenceId(`c${String(seq).padStart(3, '0')}`, n), nowIso()),
-      transactions: [],
       devices: [],
     };
-    for (const c of u.categories) touch(db.log, c.id ?? '');
     db.users.set(u.user.id, u);
     return u;
   };
@@ -165,11 +129,6 @@ export function createHandlers(baseUrl: string, db: MockDb = createMockDb()) {
     return u;
   };
   const isResponse = (v: unknown): v is Response => v instanceof Response;
-
-  const listAccounts = (u: MockUser) => {
-    const live = u.accounts.filter((a) => !a.deleted_at && !a.archived);
-    return { data: live, total: { amount: accountsTotal(live), currency: u.user.base_currency } };
-  };
 
   return [
     http.get(
@@ -273,165 +232,12 @@ export function createHandlers(baseUrl: string, db: MockDb = createMockDb()) {
       return HttpResponse.json(u.user);
     }),
 
-    http.get(url('/me/settings'), ({ request }) => {
-      const u = authed(request);
-      return isResponse(u) ? u : HttpResponse.json(u.settings);
-    }),
-
-    http.patch(url('/me/settings'), async ({ request }) => {
-      const u = authed(request);
-      if (isResponse(u)) return u;
-      const patch = (await request.json()) as SettingsInput;
-      u.settings = { ...u.settings, ...patch, version: u.settings.version + 1 };
-      return HttpResponse.json(u.settings);
-    }),
-
     http.post(url('/me/devices'), async ({ request }) => {
       const u = authed(request);
       if (isResponse(u)) return u;
       const device = { ...((await request.json()) as Device), last_seen_at: nowIso() };
       u.devices = [...u.devices.filter((d) => d.id !== device.id), device];
       return HttpResponse.json(device);
-    }),
-
-    // ------------------------------------------------------------------ accounts
-    http.get(url('/accounts'), ({ request }) => {
-      const u = authed(request);
-      return isResponse(u) ? u : HttpResponse.json(listAccounts(u));
-    }),
-
-    http.post(url('/accounts'), async ({ request }) => {
-      const u = authed(request);
-      if (isResponse(u)) return u;
-      const input = (await request.json()) as AccountInput;
-      const existing = u.accounts.find((a) => a.id === input.id);
-      if (existing) return HttpResponse.json(existing, { status: 200 });
-      if (!input.id || !input.type || !input.name?.trim() || !input.currency) {
-        return err(422, 'validation_failed', 'id, type, name and currency are required', {
-          ...(!input.name?.trim() ? { name: 'Enter a name' } : {}),
-        });
-      }
-      const opening = input.opening_balance ?? 0;
-      const now = nowIso();
-      const account: Account = {
-        include_in_total: true,
-        archived: false,
-        sort_order: u.accounts.length,
-        opening_date: now.slice(0, 10),
-        ...input,
-        id: input.id,
-        type: input.type,
-        name: input.name.trim(),
-        currency: input.currency,
-        opening_balance: opening,
-        balance: opening,
-        // The mock has no FX rates: other currencies count 1:1 in the base currency.
-        balance_base: opening,
-        last_reported_balance: null,
-        pending_count: 0,
-        created_at: now,
-        updated_at: now,
-        deleted_at: null,
-        version: 1,
-      };
-      u.accounts.push(account);
-      touch(db.log, account.id!);
-      return HttpResponse.json(account, { status: 201 });
-    }),
-
-    http.get(url('/accounts/:id'), ({ request, params }) => {
-      const u = authed(request);
-      if (isResponse(u)) return u;
-      const a = u.accounts.find((x) => x.id === params.id && !x.deleted_at);
-      return a ? HttpResponse.json(a) : err(404, 'not_found', 'Account not found');
-    }),
-
-    http.patch(url('/accounts/:id'), async ({ request, params }) => {
-      const u = authed(request);
-      if (isResponse(u)) return u;
-      const a = u.accounts.find((x) => x.id === params.id && !x.deleted_at);
-      if (!a) return err(404, 'not_found', 'Account not found');
-      const ifMatch = request.headers.get('If-Match');
-      if (ifMatch && Number(ifMatch) !== a.version)
-        return HttpResponse.json(
-          { error: { code: 'version_conflict', message: 'Changed on another device', server_row: a } },
-          { status: 409 },
-        );
-      const patch = (await request.json()) as AccountInput;
-      const delta = patch.opening_balance !== undefined ? patch.opening_balance - (a.opening_balance ?? 0) : 0;
-      Object.assign(a, patch, {
-        id: a.id,
-        balance: a.balance + delta,
-        balance_base: a.balance_base + delta,
-        updated_at: nowIso(),
-        version: a.version + 1,
-      });
-      touch(db.log, a.id!);
-      return HttpResponse.json(a);
-    }),
-
-    http.delete(url('/accounts/:id'), ({ request, params }) => {
-      const u = authed(request);
-      if (isResponse(u)) return u;
-      const a = u.accounts.find((x) => x.id === params.id && !x.deleted_at);
-      if (!a) return err(404, 'not_found', 'Account not found');
-      Object.assign(a, { deleted_at: nowIso(), version: a.version + 1 });
-      touch(db.log, a.id!);
-      return new HttpResponse(null, { status: 204 });
-    }),
-
-    // ------------------------------------------------------------------ transactions
-    http.get(url('/transactions'), ({ request }) => {
-      const u = authed(request);
-      if (isResponse(u)) return u;
-      const data = [...u.transactions]
-        .filter((t) => !t.deleted_at)
-        .sort((a, b) => (b.occurred_at ?? '').localeCompare(a.occurred_at ?? ''));
-      return HttpResponse.json({ data, next_cursor: null });
-    }),
-
-    http.post(url('/transactions'), async ({ request }) => {
-      const u = authed(request);
-      if (isResponse(u)) return u;
-      const input = (await request.json()) as TransactionInput;
-      const existing = u.transactions.find((t) => t.id === input.id);
-      if (existing) return HttpResponse.json({ transaction: existing }, { status: 200 });
-      if (!input.id) return err(422, 'validation_failed', 'id is required', { id: 'required' });
-      // Same rules as a pushed row (balances, defaults, validation).
-      const result = push(db.log, u, [
-        { table: 'transactions', op: 'upsert', row: { ...input, id: input.id, client_updated_at: nowIso() } },
-      ]);
-      const rejected = result.rejected[0];
-      if (rejected) return err(422, 'validation_failed', rejected.message, { amount: 'must be greater than 0' });
-      return HttpResponse.json({ transaction: u.transactions.find((t) => t.id === input.id) }, { status: 201 });
-    }),
-
-    // ------------------------------------------------------------------ categories
-    http.get(url('/categories'), ({ request }) => {
-      const u = authed(request);
-      if (isResponse(u)) return u;
-      return HttpResponse.json({ data: u.categories.filter((c) => !c.deleted_at), next_cursor: null });
-    }),
-
-    // ------------------------------------------------------------------ sync
-    http.get(url('/sync/pull'), ({ request }) => {
-      const u = authed(request);
-      if (isResponse(u)) return u;
-      const q = new URL(request.url).searchParams;
-      const since = Number(q.get('since') ?? 0) || 0;
-      const limit = Math.min(Number(q.get('limit') ?? 500) || 500, 2000);
-      return HttpResponse.json(pull(db.log, u, since, limit));
-    }),
-
-    http.post(url('/sync/push'), async ({ request }) => {
-      const u = authed(request);
-      if (isResponse(u)) return u;
-      const body = (await request.json()) as {
-        changes?: { table: SyncTable; op: 'upsert' | 'delete'; row: { id: string; client_updated_at: string } }[];
-      };
-      if (!Array.isArray(body.changes) || body.changes.length < 1 || body.changes.length > 500)
-        return err(422, 'validation_failed', 'changes: 1 to 500 items');
-      return HttpResponse.json(push(db.log, u, body.changes));
     }),
   ];
 }

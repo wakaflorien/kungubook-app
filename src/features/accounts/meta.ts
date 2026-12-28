@@ -1,8 +1,7 @@
-import type { components } from '../../api';
+import type { AccountType, Provider } from '../../db/types';
 import type { SelectOption } from '../../ui';
 
-export type AccountType = components['schemas']['AccountType'];
-export type Provider = components['schemas']['Provider'];
+export type { AccountType, Provider };
 
 /** Providers appear as text initials on a neutral tile; no third-party logos (Design System §5). */
 export const PROVIDERS: Record<Provider, { name: string; initials: string; types: AccountType[] }> = {
