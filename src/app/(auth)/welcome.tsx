@@ -1,4 +1,3 @@
-import { useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Animated, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -6,23 +5,33 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Book, bookLogoCentre } from '../../features/first-run/Book';
 import { OPENING, settle } from '../../features/first-run/motion';
 import { isOpeningPending, skipOpening } from '../../features/first-run/opening';
-import { useStartBook } from '../../features/first-run/useStartBook';
 import { ExpoGoBanner } from '../../features/security/ExpoGoBanner';
 import { useReduceMotion } from '../../platform/useReduceMotion';
+import { useSession } from '../../state/session';
 import { useTheme } from '../../theme';
 import { Banner, Button, Text } from '../../ui';
 
 /** Screen 20 · Welcome: one closed book, and one thing to do. */
 export default function Welcome() {
   const t = useTheme();
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { height, fontScale } = useWindowDimensions();
-  const { start, busy, failure } = useStartBook();
+  const startBook = useSession((s) => s.startBook);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(isOpeningPending);
   // With large text the words need the room more than the book does.
   const bookHeight = Math.round(Math.min(340, height * (fontScale > 1.5 ? 0.3 : 0.38)));
   const { bookRef, onLayout, skip, book, words } = useOpening(playing, bookHeight, () => setPlaying(false));
+
+  const start = () => {
+    setFailed(false);
+    setBusy(true);
+    void startBook().catch(() => {
+      setFailed(true);
+      setBusy(false);
+    });
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: t.colors.bg }}>
@@ -51,21 +60,8 @@ export default function Welcome() {
             What you have, what you owe and who owes you. KunguBook can write down your MoMo and bank messages for you.
           </Text>
           <ExpoGoBanner />
-          {failure ? <Banner tone="danger" title="Couldn't start your book" body={failure} /> : null}
-          <Button
-            label="Start my book"
-            block
-            loading={busy}
-            onPress={() => void start()}
-            style={{ marginTop: t.space.s2 }}
-          />
-          <Button
-            label="I already have an account"
-            variant="ghost"
-            block
-            disabled={busy}
-            onPress={() => router.push('/sign-in')}
-          />
+          {failed ? <Banner tone="danger" title="Couldn't start your book" body="Try again." /> : null}
+          <Button label="Start my book" block loading={busy} onPress={start} style={{ marginTop: t.space.s2 }} />
         </Animated.View>
       </ScrollView>
       {playing ? (

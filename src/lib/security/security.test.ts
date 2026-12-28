@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { memoryStore } from '../storage';
 import { createAutoLock, initialStatus } from './auto-lock';
-import { ATTEMPTS_PER_ROUND, FIRST_WAIT_MS, MAX_FAILED_ATTEMPTS, createPinLock, isValidPin } from './pin-lock';
+import { ATTEMPTS_PER_ROUND, FIRST_WAIT_MS, LONGEST_WAIT_MS, createPinLock, isValidPin } from './pin-lock';
 
 /** Few iterations so the tests stay fast; production uses ITERATIONS. */
 const FAST = 10;
@@ -69,21 +69,32 @@ describe('PIN lock', () => {
     expect(await pin.verify('2580')).toEqual({ ok: true });
   });
 
-  it('requires the account password after 10 wrong PINs, until a new PIN is set', async () => {
+  it('makes each wait longer, up to an hour, and never stops accepting the right PIN', async () => {
     const { pin, advance } = setup();
     await pin.setPin('2580');
-    let last;
-    for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) {
-      last = await pin.verify('9999');
-      advance(FIRST_WAIT_MS * 4);
+    const waits: number[] = [];
+    for (let i = 1; i <= ATTEMPTS_PER_ROUND * 9; i++) {
+      const result = await pin.verify('9999');
+      expect(result).toMatchObject({ ok: false, reason: 'wrong' });
+      const until = (result as { lockedUntil: number | null }).lockedUntil;
+      if (until === null) continue;
+      let waited = 0;
+      while (await pin.lockedUntil()) {
+        advance(FIRST_WAIT_MS);
+        waited += FIRST_WAIT_MS;
+      }
+      waits.push(waited / 60_000);
     }
-    expect(last).toEqual({ ok: false, reason: 'password_required' });
-    expect(await pin.verify('2580')).toEqual({ ok: false, reason: 'password_required' });
-    expect(await pin.passwordRequired()).toBe(true);
+    expect(waits).toEqual([0.5, 1, 2, 4, 8, 16, 32, 60, 60]);
+    expect(LONGEST_WAIT_MS).toBe(60 * 60_000);
+    expect(await pin.verify('2580')).toEqual({ ok: true });
+  });
 
-    await pin.setPin('1357'); // after Forgot PIN (74)
-    expect(await pin.passwordRequired()).toBe(false);
-    expect(await pin.verify('1357')).toEqual({ ok: true });
+  it('lets someone back in who was stopped after 10 wrong PINs by an older version', async () => {
+    const { pin, kv } = setup();
+    await pin.setPin('2580');
+    await kv.setItem('security.pin_attempts', JSON.stringify({ failed: 10, lockedUntil: null }));
+    expect(await pin.verify('2580')).toEqual({ ok: true });
   });
 
   it('still verifies PINs saved with the earlier argon2id scheme', async () => {

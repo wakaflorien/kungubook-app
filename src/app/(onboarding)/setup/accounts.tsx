@@ -11,10 +11,9 @@ import {
 } from '../../../features/accounts/meta';
 import { useAccounts, useCreateAccount } from '../../../features/accounts/useAccounts';
 import { StepScreen } from '../../../features/first-run/StepScreen';
-import { useMe } from '../../../features/me/useMe';
 import { authErrorMessage } from '../../../lib/auth/auth-service';
 import { newId } from '../../../lib/id';
-import { useSession } from '../../../state/session';
+import { useMainCurrency, useSession } from '../../../state/session';
 import { useTheme } from '../../../theme';
 import { Amount, Banner, Button, Card, Chip, ListRow, Text, amountFromText, formatAmountText } from '../../../ui';
 
@@ -83,7 +82,7 @@ export default function Accounts() {
   const t = useTheme();
   const router = useRouter();
   const goToStep = useSession((s) => s.goToStep);
-  const currency = useMe().data?.base_currency ?? 'RWF';
+  const currency = useMainCurrency();
   const existing = useAccounts();
   const create = useCreateAccount();
   const [quick] = useState<QuickRow[]>(() => QUICK_ROWS.map((r) => ({ ...r, id: newId() })));

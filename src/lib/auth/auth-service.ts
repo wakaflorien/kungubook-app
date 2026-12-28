@@ -68,15 +68,14 @@ export function createAuthService(api: KunguBookClient, tokens: TokenStore) {
       }
     },
 
-    /** Revokes the refresh token on the server when possible, then forgets the tokens locally. */
+    /** Forgets the tokens on this phone, then revokes the refresh token on the server when possible. */
     async signOut() {
       const current = await tokens.get();
+      await tokens.clear();
       try {
         if (current) await unwrap(api.POST('/auth/logout', { body: { refresh_token: current.refreshToken } }));
       } catch {
         // Offline or already revoked: signing out locally is what matters.
-      } finally {
-        await tokens.clear();
       }
     },
   };

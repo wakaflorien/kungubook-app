@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,14 +12,18 @@ import { LogoTile, PinPad, Text } from '../../ui';
 
 type Message = { text: string; tone: 'ink2' | 'danger' } | undefined;
 
-const seconds = (until: number) => Math.max(1, Math.ceil((until - Date.now()) / 1000));
+/** "45 s", or "12 min" once it's longer than a minute and a half. */
+const timeLeft = (until: number) => {
+  const s = Math.max(1, Math.ceil((until - Date.now()) / 1000));
+  return s <= 90 ? `${s} s` : `${Math.ceil(s / 60)} min`;
+};
 
 /** Screen 27 · Lock: PIN or biometrics, with waits after repeated wrong PINs (US-03). */
 export default function Lock() {
   const t = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { profile, biometricsEnabled, unlock } = useSession();
+  const { profile, biometricsEnabled, lock, unlock } = useSession();
   const [pin, setPin] = useState('');
   const [message, setMessage] = useState<Message>();
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
@@ -32,11 +36,11 @@ export default function Lock() {
     if (await authenticateWithBiometrics()) unlock();
   }, [unlock]);
 
+  // Coming back from New PIN without finishing: it takes Face ID or a fingerprint again.
+  useFocusEffect(lock);
+
   useEffect(() => {
     void pinLock.lockedUntil().then(setLockedUntil);
-    void pinLock.passwordRequired().then((required) => {
-      if (required) router.replace('/forgot-pin');
-    });
     if (!biometricsEnabled) return;
     void biometricInfo().then((info) => {
       setBio(info);
@@ -45,7 +49,7 @@ export default function Lock() {
         void tryBiometrics();
       }
     });
-  }, [biometricsEnabled, router, tryBiometrics]);
+  }, [biometricsEnabled, tryBiometrics]);
 
   // Countdown while waiting after too many wrong PINs.
   useEffect(() => {
@@ -54,7 +58,7 @@ export default function Lock() {
       if (Date.now() >= lockedUntil) {
         setLockedUntil(null);
         setMessage(undefined);
-      } else setMessage({ text: `Too many tries. Try again in ${seconds(lockedUntil)} s.`, tone: 'danger' });
+      } else setMessage({ text: `Too many tries. Try again in ${timeLeft(lockedUntil)}.`, tone: 'danger' });
     };
     tick();
     const id = setInterval(tick, 1000);
@@ -88,7 +92,6 @@ export default function Lock() {
       case 'locked':
         setLockedUntil(result.lockedUntil);
         break;
-      case 'password_required':
       case 'no_pin':
         router.replace('/forgot-pin');
         break;

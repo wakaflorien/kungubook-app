@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import type { Session } from '../api';
-import { api, apiEvents, auth, cache, kv, pinLock, queryClient } from '../config/api';
-import { localStore } from '../config/data';
+import { api, apiEvents, auth, cache, kv, pinLock, queryClient, tokenStore } from '../config/api';
+import { ledgerSettings, localStore } from '../config/data';
 import { initialStatus, type AppStatus } from '../lib/security/auto-lock';
 import { clearInbox } from '../features/capture/inbox';
+import { NEW_PROFILE, readProfile, type Profile } from '../lib/profile';
 import { getJson, setJson } from '../lib/storage';
 import { DatabaseProblemError, type DatabaseProblem } from '../db/open';
 import { database } from '../platform/db';
@@ -15,38 +16,34 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 /** "Step N of 4" for a step. */
 export const stepNumber = (step: OnboardingStep) => ONBOARDING_STEPS.indexOf(step) + 1;
 
-export interface Profile {
-  name: string;
-  email: string;
-}
-
 const KEYS = {
   step: 'onboarding.step',
-  mode: 'onboarding.mode',
   profile: 'profile',
   biometrics: 'security.biometrics',
 } as const;
-
-/** `new`: the full onboarding. `returning`: signed in on this phone, so only the PIN is needed. */
-export type OnboardingMode = 'new' | 'returning';
 
 interface SessionState {
   status: AppStatus;
   profile: Profile | null;
   step: OnboardingStep;
-  mode: OnboardingMode;
   biometricsEnabled: boolean;
   upgradeRequired: boolean;
   /** A new book's closed cover, shown over Home until its owner opens it. */
   coverClosed: boolean;
+  /** Someone proved it's their book with Face ID or a fingerprint, so a locked book may get a new PIN. */
+  pinResetAllowed: boolean;
   /** Set when the ledger can't be opened safely. The app shows only that until it's fixed. */
   databaseProblem: DatabaseProblem | null;
 
   boot(): Promise<void>;
+  /** "Start my book": straight to the first setup step. Nothing leaves the phone. */
+  startBook(name?: string): Promise<void>;
+  /** After signing in or up (hidden until premium). The account only adds services: the book stays on the phone. */
   signedIn(session: Session): Promise<void>;
   setProfile(profile: Profile): Promise<void>;
   goToStep(step: OnboardingStep): Promise<void>;
-  /** Saves the PIN (and biometrics choice) and opens Home. Also used by Forgot PIN. */
+  allowPinReset(): void;
+  /** Saves the PIN (and biometrics choice) and opens Home. A locked book needs `allowPinReset` first. */
   finishWithPin(pin: string, biometrics: boolean): Promise<void>;
   openCover(): void;
   setBiometrics(enabled: boolean): Promise<void>;
@@ -56,16 +53,21 @@ interface SessionState {
   eraseBook(): Promise<void>;
 }
 
+/** Tells the server about this phone, for push. Only for someone with an account. */
+async function registerIfSignedIn() {
+  if (await tokenStore.get()) await registerDevice(api, kv);
+}
+
 const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
 
 export const useSession = create<SessionState>()((set, get) => ({
   status: 'booting',
   profile: null,
   step: 'profile',
-  mode: 'new',
   biometricsEnabled: false,
   upgradeRequired: false,
   coverClosed: false,
+  pinResetAllowed: false,
   databaseProblem: null,
 
   async boot() {
@@ -74,42 +76,40 @@ export const useSession = create<SessionState>()((set, get) => ({
       () => null,
       (e: unknown) => (e instanceof DatabaseProblemError ? e.problem : null),
     );
-    const [step, mode, profile, hasPin, biometrics] = await Promise.all([
+    const [step, saved, hasPin, biometrics] = await Promise.all([
       kv.getItem(KEYS.step),
-      kv.getItem(KEYS.mode),
-      getJson<Profile>(kv, KEYS.profile),
+      getJson<Partial<Profile>>(kv, KEYS.profile),
       pinLock.hasPin(),
       kv.getItem(KEYS.biometrics),
     ]);
     const onboarded = step === 'done';
     // Reminders used to be a step before the PIN: someone who stopped there carries on at the PIN.
-    const saved = (step === 'reminders' ? 'pin' : step) as OnboardingStep;
+    const savedStep = (step === 'reminders' ? 'pin' : step) as OnboardingStep;
+    const profile = readProfile(saved);
+    ledgerSettings.baseCurrency = (profile ?? NEW_PROFILE).currency;
     set({
       databaseProblem,
       status: initialStatus({ started: !!step, onboarded, hasPin }),
       profile,
-      step: !onboarded && ONBOARDING_STEPS.includes(saved) ? saved : 'profile',
-      mode: mode === 'returning' ? 'returning' : 'new',
+      step: !onboarded && ONBOARDING_STEPS.includes(savedStep) ? savedStep : 'profile',
       biometricsEnabled: biometrics === '1',
     });
   },
 
+  async startBook(name = '') {
+    await get().setProfile({ ...NEW_PROFILE, name });
+    await get().goToStep('profile');
+    set({ status: 'onboarding' });
+  },
+
   async signedIn(session) {
-    const profile = {
-      name: session.user.display_name ?? session.user.email.split('@')[0] ?? '',
-      email: session.user.email,
-    };
-    await setJson(kv, KEYS.profile, profile);
-    // A new account goes through onboarding; an existing one only sets a PIN on this phone.
-    const mode: OnboardingMode = session.is_new_user ? 'new' : 'returning';
-    const step: OnboardingStep = mode === 'new' ? 'profile' : 'pin';
-    await Promise.all([kv.setItem(KEYS.mode, mode), kv.setItem(KEYS.step, step)]);
-    queryClient.clear();
-    set({ profile, mode, step, status: 'onboarding' });
+    // Signing in never touches a book that is already here.
+    if (get().status === 'signedOut') await get().startBook(session.user.display_name);
   },
 
   async setProfile(profile) {
     await setJson(kv, KEYS.profile, profile);
+    ledgerSettings.baseCurrency = profile.currency;
     set({ profile });
   },
 
@@ -119,12 +119,23 @@ export const useSession = create<SessionState>()((set, get) => ({
   },
 
   async finishWithPin(pin, biometrics) {
-    const newBook = get().status === 'onboarding' && get().mode === 'new';
+    const { status, pinResetAllowed } = get();
+    // A link can open any screen, so the check is here and not only on the screen before it.
+    if (status === 'locked' && !pinResetAllowed) throw new Error('This book is locked');
     await pinLock.setPin(pin);
     await kv.setItem(KEYS.biometrics, biometrics ? '1' : '0');
     await kv.setItem(KEYS.step, 'done');
-    set({ biometricsEnabled: biometrics, status: 'ready', coverClosed: newBook });
-    void registerDevice(api, kv).catch(() => undefined);
+    set({
+      biometricsEnabled: biometrics,
+      status: 'ready',
+      coverClosed: status === 'onboarding',
+      pinResetAllowed: false,
+    });
+    void registerIfSignedIn().catch(() => undefined);
+  },
+
+  allowPinReset() {
+    set({ pinResetAllowed: true });
   },
 
   openCover() {
@@ -137,20 +148,23 @@ export const useSession = create<SessionState>()((set, get) => ({
   },
 
   lock() {
+    set({ pinResetAllowed: false });
     if (get().status === 'ready') set({ status: 'locked', coverClosed: false });
   },
 
   unlock() {
     if (get().status !== 'locked') return;
-    set({ status: 'ready' });
-    void registerDevice(api, kv).catch(() => undefined);
+    set({ status: 'ready', pinResetAllowed: false });
+    void registerIfSignedIn().catch(() => undefined);
   },
 
   async eraseBook() {
-    await auth.signOut();
     // First and alone: if the file can't be deleted, the PIN must stay on it.
     await cache.wipe();
+    // Not waited for: with no connection it would hold up the rest.
+    void auth.signOut().catch(() => undefined);
     await Promise.all([pinLock.clear(), ...Object.values(KEYS).map((k) => kv.deleteItem(k))]);
+    ledgerSettings.baseCurrency = NEW_PROFILE.currency;
     // The database file is gone; the next read makes a new one.
     localStore.reset();
     clearInbox();
@@ -160,12 +174,14 @@ export const useSession = create<SessionState>()((set, get) => ({
       status: 'signedOut',
       profile: null,
       step: 'profile',
-      mode: 'new',
       biometricsEnabled: false,
       coverClosed: false,
+      pinResetAllowed: false,
     });
   },
 }));
+
+export const useMainCurrency = () => useSession((s) => (s.profile ?? NEW_PROFILE).currency);
 
 export const greetingName = (p: Profile | null) => (p ? firstName(p.name) : '');
 

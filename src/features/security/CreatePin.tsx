@@ -12,12 +12,8 @@ import { StepScreen } from '../first-run/StepScreen';
 export interface CreatePinProps {
   /** Header title when this isn't a step of the first run. */
   title: string;
-  heading?: string;
-  hint?: string;
   /** Set during the first run: shows the step count and the ridge strip. */
   step?: OnboardingStep;
-  /** Shows a ✕ that calls this (e.g. cancel a sign-in). Otherwise the native back button is used. */
-  onClose?: () => void;
   onFinish: (pin: string, biometrics: boolean) => Promise<void>;
 }
 
@@ -25,14 +21,7 @@ export interface CreatePinProps {
  * Screen 26 · Create a 4-digit PIN. Like the system passcode screens: enter it, then enter it again (no confirm
  * button). A mismatch shakes with a haptic. Face ID or a fingerprint is its own question, once the PIN matches.
  */
-export function CreatePin({
-  title,
-  heading = `Create a ${PIN_LENGTH}-digit PIN`,
-  hint = "You'll use it to open the app.",
-  step,
-  onClose,
-  onFinish,
-}: CreatePinProps) {
+export function CreatePin({ title, step, onFinish }: CreatePinProps) {
   const t = useTheme();
   const [first, setFirst] = useState<string | null>(null);
   const [entry, setEntry] = useState('');
@@ -90,7 +79,7 @@ export function CreatePin({
         {children}
       </StepScreen>
     ) : (
-      <FlowScreen title={title} onBack={onClose} backIcon={onClose ? 'close' : 'back'} footer={footer}>
+      <FlowScreen title={title} footer={footer}>
         <Text variant="title1" accessibilityRole="header">
           {heading}
         </Text>
@@ -103,7 +92,7 @@ export function CreatePin({
       `Open it with ${bio.label} too?`,
       <>
         <Text variant="body" color="ink2">
-          Your PIN always works as well.
+          Your PIN always works as well. If you forget it, {bio.label} is the only way back into your book.
         </Text>
         <View style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: t.space.s8 }}>
           <SymbolView
@@ -132,6 +121,13 @@ export function CreatePin({
     );
   }
 
+  // How to get back in is said here, before it's needed (US-02).
+  const hint = !bio
+    ? `Choose a ${PIN_LENGTH}-digit PIN.`
+    : bio.available
+      ? `Choose a ${PIN_LENGTH}-digit PIN. If you forget it, ${bio.label} can get you back in.`
+      : `Choose a ${PIN_LENGTH}-digit PIN you'll remember. Without it, nobody can open your book, not even KunguBook.`;
+
   const message = busy
     ? { text: 'Saving your PIN…', tone: 'ink2' as const }
     : mismatch && first === null
@@ -139,7 +135,7 @@ export function CreatePin({
       : undefined;
 
   return frame(
-    first === null ? heading : 'Enter it again',
+    first === null ? 'Lock your book' : 'Enter it again',
     <>
       <Text variant="body" color="ink2" accessibilityLiveRegion="polite">
         {first === null ? hint : 'The same 4 digits.'}
