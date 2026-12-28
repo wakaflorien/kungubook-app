@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import type { TransactionDraft, Txn } from '../../../db/repositories';
 import { useAccounts } from '../../../features/accounts/useAccounts';
-import { messageCapture, useCapture } from '../../../features/capture/useCapture';
+import { leaveCapture, messageCapture, useCapture } from '../../../features/capture/useCapture';
 import { finishMessage } from '../../../features/capture/useMessageInbox';
 import {
   useCategories,
@@ -81,8 +81,7 @@ export default function Compare() {
       const saved = await work();
       finishMessage();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.dismissAll();
-      router.push(`/transactions/${saved.id}`);
+      leaveCapture(router, saved.id);
     } catch (e) {
       setFailure(authErrorMessage(e));
     }
@@ -141,7 +140,7 @@ export default function Compare() {
               disabled={busy}
               onPress={() => {
                 finishMessage();
-                router.dismissAll();
+                leaveCapture(router);
               }}
             />
           </View>

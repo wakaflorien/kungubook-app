@@ -4,7 +4,13 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useAccounts } from '../../../features/accounts/useAccounts';
 import { finishMessage } from '../../../features/capture/useMessageInbox';
-import { messageCapture, tidyName, useCapture, type ReadMessage } from '../../../features/capture/useCapture';
+import {
+  leaveCapture,
+  messageCapture,
+  tidyName,
+  useCapture,
+  type ReadMessage,
+} from '../../../features/capture/useCapture';
 import {
   useCategories,
   useCreateFromMessage,
@@ -272,8 +278,7 @@ function QuickAddForm({
           const saved = await createFromMessage.mutateAsync({ draft, message: capture });
           finishMessage();
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          router.dismissAll();
-          router.push(`/transactions/${saved.id}`);
+          leaveCapture(router, saved.id);
           return;
         }
         if (editing) await update.mutateAsync({ id: editing.txn.id, patch: draft });
@@ -308,7 +313,7 @@ function QuickAddForm({
               label="Discard"
               onPress={() => {
                 finishMessage();
-                router.dismissAll();
+                leaveCapture(router);
               }}
             />
           ) : null}

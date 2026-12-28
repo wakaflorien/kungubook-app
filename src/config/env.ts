@@ -6,6 +6,7 @@ export type AppEnv = 'mock' | 'staging' | 'production';
 interface Extra {
   appEnv?: AppEnv;
   apiBaseUrl?: string;
+  shortcutUrl?: string;
 }
 
 const extra = (Constants.expoConfig?.extra ?? {}) as Extra;
@@ -33,4 +34,6 @@ export const env = {
   apiBaseUrl: resolveBaseUrl(),
   appVersion: Constants.expoConfig?.version ?? '0.0.0',
   platform: Platform.OS,
+  /** The ready-made iPhone shortcut, when this build has one. */
+  shortcutUrl: extra.shortcutUrl || null,
 } as const;

@@ -6,6 +6,7 @@ import { createAuthService } from '../lib/auth/auth-service';
 import { recordReceived } from '../features/capture/received';
 import { messageCapture, tidyName } from '../features/capture/useCapture';
 import { matchAccount, parseMessage } from '../lib/parsers';
+import type { StatementRow } from '../lib/statements/types';
 import { MIGRATIONS } from './driver';
 import { createRepositories } from './repositories';
 import { createLocalStore } from './store';
@@ -486,6 +487,71 @@ describe('pasting a message', () => {
     expect(tidyName('Simba Supermarket')).toBe('Simba Supermarket');
     expect(tidyName('NETFLIX.COM')).toBe('Netflix.com');
     expect(tidyName(undefined)).toBe('');
+  });
+});
+
+describe('importing a statement', () => {
+  const row = (over: Partial<StatementRow> & { source_hash: string }): StatementRow => ({
+    kind: 'out',
+    amount: 7_700,
+    fee: 0,
+    occurred_at: '2026-11-10T10:00:00.000Z',
+    description: 'Shop',
+    ...over,
+  });
+  const hash = (n: number) => String(n).padStart(64, '0');
+
+  it('adds rows once, skips what is recorded, and holds back possible repeats', async () => {
+    const a = await device();
+    await a.sync.sync();
+    await a.transactions.create({
+      account_id: BK,
+      kind: 'out',
+      amount: 9_900,
+      occurred_at: '2026-11-10T08:00:00.000Z',
+    });
+    const before = (await a.accounts.get(BK))!.balance;
+    const rows = [
+      row({ source_hash: hash(1) }),
+      // The same amount twice in one day: two payments.
+      row({ source_hash: hash(2) }),
+      row({ source_hash: hash(3), amount: 9_900 }),
+      row({ source_hash: hash(4), amount: 9_900 }),
+    ];
+    const checked = await a.transactions.checkRows(BK, rows);
+    expect(checked.map((r) => r.state)).toEqual(['new', 'new', 'review', 'new']);
+    expect(await a.transactions.importRows(BK, checked)).toHaveLength(4);
+    // The one to review doesn't count yet.
+    expect((await a.accounts.get(BK))!.balance).toBe(before - 7_700 * 2 - 9_900);
+
+    const again = await a.transactions.checkRows(BK, rows);
+    expect(again.map((r) => r.state)).toEqual(['recorded', 'recorded', 'recorded', 'recorded']);
+    expect(await a.transactions.importRows(BK, again)).toHaveLength(0);
+
+    await a.sync.sync();
+    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
+  });
+
+  it("leaves today's balance alone when the payments are older than the account", async () => {
+    const a = await device({ now: new Date('2026-11-20T09:00:00.000Z') });
+    await a.sync.sync();
+    const acct = await a.accounts.create({ name: 'New bank', type: 'bank', currency: 'RWF', opening_balance: 50_000 });
+    const rows = [
+      row({ source_hash: hash(1) }),
+      row({ source_hash: hash(2), occurred_at: '2026-11-20T10:00:00.000Z' }),
+    ];
+    await a.transactions.importRows(acct.id, await a.transactions.checkRows(acct.id, rows));
+    expect((await a.accounts.get(acct.id))!.balance).toBe(50_000 - 7_700);
+    await a.sync.sync();
+    expect((await a.accounts.get(acct.id))!.balance).toBe(50_000 - 7_700);
+    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
+  });
+
+  it('remembers the columns and account for the same kind of file', async () => {
+    const a = await device();
+    expect(await a.statementColumns.get(['Date', 'Out'])).toBeNull();
+    await a.statementColumns.remember(['Date', 'Out'], { date: 0, out: 1 }, 'acc');
+    expect(await a.statementColumns.get(['date', 'out'])).toEqual({ map: { date: 0, out: 1 }, account_id: 'acc' });
   });
 });
 
