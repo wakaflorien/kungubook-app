@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { amortize, formatMoney, MINUS, parseMoney } from './index';
+import { amortize, formatMoney, hiddenMoney, MINUS, parseMoney } from './index';
+
+describe('hiddenMoney', () => {
+  it('keeps the currency and nothing about the amount', () => {
+    expect(hiddenMoney('rwf')).toBe('RWF ••••••');
+  });
+});
 
 describe('formatMoney', () => {
   it('formats RWF with no decimals and comma thousands', () => {

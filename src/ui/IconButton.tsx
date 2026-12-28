@@ -8,6 +8,8 @@ export interface IconButtonProps {
   label: string;
   onPress?: () => void;
   color?: ColorName;
+  /** Fill while pressed, e.g. `navy2` on the hero card. */
+  pressedColor?: ColorName;
   /** Bordered surface circle (used on sheets). */
   boxed?: boolean;
   /** Red dot for unread items. */
@@ -15,7 +17,15 @@ export interface IconButtonProps {
 }
 
 /** 44 × 44 round icon button. */
-export function IconButton({ icon, label, onPress, color = 'ink', boxed, dot }: IconButtonProps) {
+export function IconButton({
+  icon,
+  label,
+  onPress,
+  color = 'ink',
+  pressedColor = 'surface2',
+  boxed,
+  dot,
+}: IconButtonProps) {
   const t = useTheme();
   return (
     <Pressable
@@ -29,7 +39,7 @@ export function IconButton({ icon, label, onPress, color = 'ink', boxed, dot }: 
         borderRadius: t.radius.full,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: pressed ? t.colors.surface2 : boxed ? t.colors.surface : 'transparent',
+        backgroundColor: pressed ? t.colors[pressedColor] : boxed ? t.colors.surface : 'transparent',
         borderWidth: boxed ? 1 : 0,
         borderColor: t.colors.line,
       })}

@@ -1,5 +1,5 @@
 import { View } from 'react-native';
-import { formatMoney } from '../lib/money';
+import { formatMoney, hiddenMoney } from '../lib/money';
 import { useTheme, type ColorName, type TypeStyle } from '../theme';
 import { Icon } from './Icon';
 import { Text } from './Text';
@@ -18,6 +18,8 @@ export interface AmountProps {
   arrow?: boolean;
   /** Override the colour, e.g. `onNavy` on the hero card. */
   color?: ColorName;
+  /** Dots instead of the figure, on screen and for screen readers. */
+  hidden?: boolean;
 }
 
 const ARROW: Record<Exclude<AmountKind, 'plain'>, string> = { in: 'south_west', out: 'north_east', xfer: 'swap_horiz' };
@@ -31,13 +33,23 @@ export function Amount({
   variant = 'row',
   arrow = kind !== 'plain',
   color,
+  hidden,
 }: AmountProps) {
   const t = useTheme();
   const sign = kind === 'in' ? 'in' : kind === 'out' ? 'out' : 'auto';
-  const text = formatMoney(kind === 'plain' ? value : Math.abs(value), currency, { compact, sign });
+  const text = hidden
+    ? hiddenMoney(currency)
+    : formatMoney(kind === 'plain' ? value : Math.abs(value), currency, { compact, sign });
   const tone: ColorName = color ?? (kind === 'plain' ? 'ink' : kind);
-  const label =
-    kind === 'in' ? `In ${text}` : kind === 'out' ? `Out ${text}` : kind === 'xfer' ? `Transfer ${text}` : text;
+  const label = hidden
+    ? 'Balance hidden'
+    : kind === 'in'
+      ? `In ${text}`
+      : kind === 'out'
+        ? `Out ${text}`
+        : kind === 'xfer'
+          ? `Transfer ${text}`
+          : text;
 
   return (
     <View accessible accessibilityLabel={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
@@ -47,7 +59,12 @@ export function Amount({
         color={tone}
         tabular
         numberOfLines={1}
-        style={variant === 'row' || variant === 'sub' ? { fontFamily: t.type.title3.fontFamily } : undefined}
+        // A long total at a large text size gets smaller instead of losing its last digits.
+        adjustsFontSizeToFit={variant === 'hero'}
+        style={[
+          { flexShrink: 1 },
+          (variant === 'row' || variant === 'sub') && { fontFamily: t.type.title3.fontFamily },
+        ]}
       >
         {text}
       </Text>

@@ -29,6 +29,7 @@ import { queryClient } from '../config/api';
 import { DatabaseProblemScreen } from '../features/security/DatabaseProblemScreen';
 import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
+import { useBalances } from '../state/balances';
 import { useSession, type OnboardingStep } from '../state/session';
 import { ThemeProvider, useTheme } from '../theme';
 import { brandMark, splashSize } from '../theme/brandMark';
@@ -81,7 +82,11 @@ function useAutoLockAndCover() {
         if (autoLock.onForeground()) lock();
       } else {
         if (status === 'ready' || status === 'locked') setCovered(true);
-        if (state === 'background') autoLock.onBackground();
+        if (state === 'background') {
+          autoLock.onBackground();
+          // Balances are hidden each time the app is opened again, even before it locks.
+          useBalances.getState().hide();
+        }
       }
     });
     return () => sub.remove();
@@ -144,6 +149,11 @@ function Navigator() {
   const upgradeRequired = useSession((s) => s.upgradeRequired);
   useStatusRoute();
   const covered = useAutoLockAndCover();
+
+  // Locking or signing out hides balances too.
+  useEffect(() => {
+    if (status !== 'ready') useBalances.getState().hide();
+  }, [status]);
   useSyncLoop(status === 'ready' || status === 'onboarding');
 
   useEffect(() => {
