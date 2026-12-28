@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import * as seed from '../../mocks/seed';
 import { recordReceived } from '../features/capture/received';
 import { messageCapture, tidyName } from '../features/capture/useCapture';
 import { totals } from '../lib/ledger';
@@ -7,6 +6,7 @@ import { matchAccount, parseMessage } from '../lib/parsers';
 import type { StatementRow } from '../lib/statements/types';
 import { MIGRATIONS, migrate, type SqlDriver } from './driver';
 import { createRepositories, type Txn } from './repositories';
+import * as seed from './sampleLedger';
 import { createLocalStore } from './store';
 import { databaseBeforeLocalBalances, nodeDriver } from './testing';
 

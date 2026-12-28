@@ -157,7 +157,7 @@ export function createApiClient(options: ApiClientOptions): KunguBookClient {
 
 /**
  * Return `data`, or throw the typed error. For TanStack Query:
- * `queryFn: () => unwrap(api.GET('/accounts'))`.
+ * `queryFn: () => unwrap(api.GET('/me'))`.
  */
 export async function unwrap<T>(call: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
   let result: { data?: T; error?: unknown; response: Response };

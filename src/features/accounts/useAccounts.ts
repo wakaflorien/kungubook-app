@@ -1,9 +1,7 @@
-import type { components } from '../../api';
 import { repos } from '../../config/data';
-import type { AccountsTotal, Acct } from '../../db/repositories';
+import type { AccountInput, AccountsTotal, Acct } from '../../db/repositories';
 import { useLocalMutation, useLocalQuery } from '../ledger/useLocalQuery';
 
-type AccountInput = components['schemas']['AccountInput'];
 export type AccountList = { data: Acct[]; total: AccountsTotal };
 
 /** Accounts and the Home total. Balances are worked out from the transactions, so they move as soon as one is saved. */

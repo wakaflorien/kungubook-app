@@ -19,7 +19,7 @@ function setup() {
 }
 
 describe('auth service', () => {
-  it('signs up a new user, stores the tokens and starts with no accounts', async () => {
+  it('signs up a new user, and stores the tokens', async () => {
     const { auth, api, kv, tokens } = setup();
     const session = await auth.signUp({ email: 'new.user@example.com', password: 'long-enough-1', displayName: 'Ama' });
 
@@ -30,9 +30,7 @@ describe('auth service', () => {
       accessToken: session.access_token,
       refreshToken: session.refresh_token,
     });
-    const accounts = await unwrap(api.GET('/accounts'));
-    expect(accounts.data).toHaveLength(0);
-    expect(accounts.total.amount).toBe(0);
+    expect((await unwrap(api.GET('/me'))).email).toBe('new.user@example.com');
   });
 
   it('rejects a taken email and a short password with clear messages', async () => {
@@ -106,8 +104,7 @@ describe('persisted tokens with the API client', () => {
     const first = await auth.signIn(seed.DEMO_EMAIL, seed.DEMO_PASSWORD);
     db.accessTokens.delete(first.access_token); // expire the access token
 
-    const accounts = await unwrap(api.GET('/accounts'));
-    expect(accounts.total.amount).toBe(3_480_000);
+    expect((await unwrap(api.GET('/me'))).email).toBe(seed.DEMO_EMAIL);
     const stored = JSON.parse(kv.dump()[TOKENS_KEY]!) as { refreshToken: string };
     expect(stored.refreshToken).not.toBe(first.refresh_token);
     expect(db.refreshTokens.has(first.refresh_token)).toBe(false);
@@ -120,7 +117,7 @@ describe('persisted tokens with the API client', () => {
     db.accessTokens.delete(first.access_token);
     db.refreshTokens.delete(first.refresh_token);
 
-    await expect(unwrap(api.GET('/accounts'))).rejects.toMatchObject({ code: 'token_expired' });
+    await expect(unwrap(api.GET('/me'))).rejects.toMatchObject({ code: 'token_expired' });
     expect(onSignedOut).toHaveBeenCalledOnce();
     expect(kv.dump()[TOKENS_KEY]).toBeUndefined();
   });
@@ -134,59 +131,7 @@ describe('persisted tokens with the API client', () => {
   });
 });
 
-describe('M1 done-check against the stateful mock', () => {
-  it('a new user signs up, adds 3 accounts and gets the total from the API', async () => {
-    const { auth, api } = setup();
-    await auth.signUp({ email: 'done.check@example.com', password: 'long-enough-1', displayName: 'Keza Uwase' });
-    await unwrap(api.PATCH('/me', { body: { base_currency: 'RWF', country: 'RW' } }));
-
-    const { newId } = await import('../id');
-    const ids = [newId(), newId(), newId()];
-    const rows = [
-      {
-        id: ids[0]!,
-        type: 'mobile_money' as const,
-        provider: 'mtn_momo' as const,
-        name: 'MTN MoMo',
-        opening_balance: 412_400,
-      },
-      {
-        id: ids[1]!,
-        type: 'mobile_money' as const,
-        provider: 'airtel_money' as const,
-        name: 'Airtel Money',
-        opening_balance: 145_000,
-      },
-      { id: ids[2]!, type: 'cash' as const, provider: 'cash' as const, name: 'Cash', opening_balance: 62_600 },
-    ];
-    for (const r of rows) await unwrap(api.POST('/accounts', { body: { ...r, currency: 'RWF' } }));
-    // A retried POST with the same id doesn't create a fourth account.
-    await unwrap(api.POST('/accounts', { body: { ...rows[0]!, currency: 'RWF' } }));
-
-    const list = await unwrap(api.GET('/accounts'));
-    expect(list.data).toHaveLength(3);
-    expect(list.total).toEqual({ amount: 620_000, currency: 'RWF' });
-
-    // Editing the opening balance moves the balance; a stale If-Match is refused.
-    const momo = list.data.find((a) => a.id === ids[0])!;
-    const edited = await unwrap(
-      api.PATCH('/accounts/{id}', {
-        params: { path: { id: momo.id! }, header: { 'If-Match': momo.version } },
-        body: { opening_balance: 500_000, name: 'MoMo main line' },
-      }),
-    );
-    expect(edited).toMatchObject({ balance: 500_000, name: 'MoMo main line', version: momo.version + 1 });
-    await expect(
-      unwrap(
-        api.PATCH('/accounts/{id}', {
-          params: { path: { id: momo.id! }, header: { 'If-Match': momo.version } },
-          body: { name: 'Stale' },
-        }),
-      ),
-    ).rejects.toMatchObject({ code: 'version_conflict', status: 409 });
-    expect((await unwrap(api.GET('/accounts'))).total.amount).toBe(707_600);
-  });
-
+describe('push', () => {
   it('registers the device for push', async () => {
     const { auth, api } = setup();
     await auth.signIn(seed.DEMO_EMAIL, seed.DEMO_PASSWORD);

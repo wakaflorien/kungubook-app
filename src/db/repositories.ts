@@ -1,4 +1,3 @@
-import type { Account, components, Transaction } from '../api';
 import { balanceEffect, dayKey, splitProblem, startOfDay, type Totals } from '../lib/ledger';
 import { bestDuplicate, findDuplicates, mergeDuplicate, type DuplicateMatch, type MergeRow } from '../lib/dedupe';
 import { sameTransfer, type TransferSide } from '../lib/dedupe/transfer';
@@ -7,37 +6,9 @@ import type { ColumnMapping, StatementRow } from '../lib/statements/types';
 import { newId } from '../lib/id';
 import type { SqlValue } from './driver';
 import { fromColumns, type LocalStore, type StoredRow } from './store';
+import type { AccountInput, Acct, Category, SavedAcct, Txn, TxnKind, TxnSource, TxnStatus } from './types';
 
-export type Category = components['schemas']['Category'];
-export type TxnKind = components['schemas']['TxnKind'];
-export type TxnSource = components['schemas']['TxnSource'];
-export type TxnStatus = components['schemas']['TxnStatus'];
-type AccountInput = components['schemas']['AccountInput'];
-
-/**
- * A transaction as stored locally. The generated `Transaction` marks every field optional (how the spec
- * composes allOf); these are always present on a saved row.
- */
-export type Txn = Omit<Transaction, 'amount_base'> & {
-  id: string;
-  account_id: string;
-  kind: TxnKind;
-  amount: number;
-  currency: string;
-  /** In the main currency. Null while there is no exchange rate for it (rates arrive in M6): it can't be added up. */
-  amount_base: number | null;
-  fee: number;
-  occurred_at: string;
-  status: TxnStatus;
-  source: TxnSource;
-};
-/** An account as saved. Its balance isn't: it is worked out from the transactions. */
-export type SavedAcct = Omit<Account, 'balance' | 'balance_base'> & { id: string };
-export type Acct = SavedAcct & {
-  balance: number;
-  /** In the main currency. Null while there is no exchange rate for it, and then it isn't in the total. */
-  balance_base: number | null;
-};
+export type * from './types';
 
 /** The Home total, and how many accounts are in it. */
 export interface AccountsTotal {
@@ -699,7 +670,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
           incoming.fee = 0;
           incoming.balance_after = null;
         }
-        const { kept } = mergeDuplicate(before as MergeRow, incoming as MergeRow, store.now());
+        const { kept } = mergeDuplicate(before as unknown as MergeRow, incoming as unknown as MergeRow, store.now());
         const after = await save(kept as unknown as Txn);
         await saveText(id, message.text);
         return linkOtherLeg(after, message.text);

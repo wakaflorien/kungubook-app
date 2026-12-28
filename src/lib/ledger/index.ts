@@ -1,9 +1,9 @@
 /**
- * Ledger rules shared by the local repositories and the mock server (TRD §3, doc 05 §4):
+ * Ledger rules (TRD §3, doc 05 §4):
  * - Balances: opening balance + confirmed rows. Transfer legs count; split parts don't (the parent does);
  *   pending (review) and deleted rows never count. The fee is paid from the account on `out` rows.
  * - Income and spending: confirmed, not a transfer leg, not a split parent (its parts count instead).
- * Pure TypeScript: no React Native imports, so the web app and the mock can use it too.
+ * Pure TypeScript: no React Native imports.
  */
 
 /** The fields of a transaction these rules read. */
@@ -33,18 +33,6 @@ export function balanceEffect(t: LedgerRow | null | undefined): BalanceEffect {
   const delta = t.kind === 'in' ? t.amount : -(t.amount + (t.fee ?? 0));
   return delta ? { [t.account_id]: delta } : {};
 }
-
-/** Adds effects together, dropping accounts that end at zero. */
-export function addEffects(...effects: BalanceEffect[]): BalanceEffect {
-  const out: BalanceEffect = {};
-  for (const e of effects) for (const [k, v] of Object.entries(e)) out[k] = (out[k] ?? 0) + v;
-  for (const k of Object.keys(out)) if (!out[k]) delete out[k];
-  return out;
-}
-
-/** The effect of replacing `before` with `after` (either may be missing for a create or delete). */
-export const effectOfChange = (before?: LedgerRow | null, after?: LedgerRow | null): BalanceEffect =>
-  addEffects(balanceEffect(after), Object.fromEntries(Object.entries(balanceEffect(before)).map(([k, v]) => [k, -v])));
 
 /** Counts toward income, spending, budgets and insights. */
 export const countsInTotals = (t: LedgerRow) => counts(t) && !t.transfer_group_id && !t.has_parts;

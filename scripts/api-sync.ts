@@ -4,6 +4,9 @@
  *   API_SPEC_URL   the backend's published spec (e.g. https://staging-api.kungubook.app/v1/openapi.json)
  *   SPEC_PATH      a local spec (default: ../docs/openapi.yaml, the app team's draft)
  *
+ * Only the account service's routes are copied. The spec also describes an earlier server ledger, which the app doesn't
+ * use: the ledger is only on the phone.
+ *
  * Writes src/api/openapi.yaml (committed copy, also served by `pnpm mock`) and src/api/schema.d.ts.
  * `pnpm api:sync --check` regenerates from the committed copy and fails if schema.d.ts is stale (CI).
  */
@@ -11,18 +14,65 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import openapiTS, { astToString } from 'openapi-typescript';
+import { parseDocument, YAMLMap } from 'yaml';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const specOut = resolve(root, 'src/api/openapi.yaml');
 const typesOut = resolve(root, 'src/api/schema.d.ts');
 const check = process.argv.includes('--check');
 
+/** Sign-in, the signed-in user and their devices (push). */
+const KEPT = /^\/(health$|auth\/|me$|me\/devices)/;
+
+/** The spec with only the kept routes, and only the components and tags they use. */
+function accountRoutes(text: string): string {
+  const doc = parseDocument(text);
+  const paths = doc.get('paths') as YAMLMap;
+  const spec = doc.toJS() as {
+    paths: Record<string, Record<string, { tags?: string[] }>>;
+    components: Record<string, Record<string, unknown>>;
+    tags?: { name: string }[];
+  };
+  for (const path of Object.keys(spec.paths)) if (!KEPT.test(path)) paths.delete(path);
+
+  const used = new Set<string>();
+  const follow = (node: unknown) => {
+    for (const [, group, name] of JSON.stringify(node ?? null).matchAll(/"#\/components\/(\w+)\/(\w+)"/g)) {
+      const key = `${group}/${name}`;
+      if (used.has(key)) continue;
+      used.add(key);
+      follow(spec.components[group!]?.[name!]);
+    }
+  };
+  follow(paths.toJSON());
+  for (const [group, entries] of Object.entries(spec.components)) {
+    if (group === 'securitySchemes') continue;
+    for (const name of Object.keys(entries))
+      if (!used.has(`${group}/${name}`)) doc.deleteIn(['components', group, name]);
+    if (!(doc.getIn(['components', group]) as YAMLMap).items.length) doc.deleteIn(['components', group]);
+  }
+
+  const tags = new Set(Object.entries(spec.paths).flatMap(([p, ops]) => (KEPT.test(p) ? operationTags(ops) : [])));
+  doc.set(
+    'tags',
+    (spec.tags ?? []).filter((t) => tags.has(t.name)),
+  );
+  doc.setIn(
+    ['info', 'description'],
+    'The account service the app will use for premium: sign-in, the signed-in user and their devices.\n' +
+      'Copied by `pnpm api:sync`, which leaves out every other route. The ledger is only on the phone.\n',
+  );
+  return doc.toString({ lineWidth: 0 });
+}
+
+const operationTags = (ops: Record<string, { tags?: string[] }>) => Object.values(ops).flatMap((o) => o.tags ?? []);
+
 async function readSource(): Promise<{ text: string; from: string }> {
   const url = process.env.API_SPEC_URL;
   if (url) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`GET ${url} → ${res.status}`);
-    // JSON is valid YAML, so a published openapi.json can be stored as openapi.yaml unchanged.
+    // JSON is valid YAML, so a published openapi.json works too.
     return { text: await res.text(), from: url };
   }
   const path = resolve(root, process.env.SPEC_PATH ?? '../docs/openapi.yaml');
@@ -59,7 +109,7 @@ async function main() {
   }
 
   const { text, from } = await readSource();
-  writeFileSync(specOut, text);
+  writeFileSync(specOut, accountRoutes(text));
   writeFileSync(typesOut, await generate());
   console.log(`api:sync: ${from} → src/api/openapi.yaml + src/api/schema.d.ts`);
 }

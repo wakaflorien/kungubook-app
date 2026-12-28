@@ -1,9 +1,8 @@
 /**
  * On-device message parsers (TRD §5.1). Pure TypeScript, no React Native imports.
- * The raw text never leaves the phone: callers keep it in local SQLite and send the API
- * only `toParsedMessage(...)`, which carries the parsed fields and the `source_hash`.
+ * The result never holds the raw text, only the parsed fields and the `source_hash`. Callers keep the text in its own
+ * table on this phone.
  */
-import type { components } from '../../api/schema';
 import { airtelMoney } from './airtel_money';
 import { bk } from './bk';
 import { equity } from './equity';
@@ -59,30 +58,4 @@ export function matchAccount<A extends MatchableAccount>(parsed: ParsedTxn, acco
   }
   if (parsed.provider === 'other') return null;
   return only(live.filter((a) => a.provider === parsed.provider));
-}
-
-/** Body for `POST /capture/parsed` (the `ParsedMessage` schema). Never includes the raw text. */
-export function toParsedMessage(
-  parsed: ParsedTxn,
-  ctx: { id: string; source: 'paste' | 'sms' | 'shortcut'; account_id: string | null },
-): components['schemas']['ParsedMessage'] {
-  return {
-    id: ctx.id,
-    source: ctx.source,
-    source_hash: parsed.source_hash,
-    parser: parsed.parser,
-    confidence: parsed.confidence,
-    account_id: ctx.account_id,
-    provider: parsed.provider,
-    kind: parsed.kind,
-    amount: parsed.amount,
-    currency: parsed.currency,
-    fee: parsed.fee,
-    occurred_at: parsed.occurred_at,
-    ...(parsed.counterparty_text ? { counterparty_text: parsed.counterparty_text } : {}),
-    ...(parsed.counterparty_phone ? { counterparty_phone: parsed.counterparty_phone } : {}),
-    ...(parsed.reference ? { reference: parsed.reference } : {}),
-    ...(parsed.balance_after !== undefined ? { balance_after: parsed.balance_after } : {}),
-    ...(parsed.transfer_hint ? { transfer_hint: true } : {}),
-  };
 }

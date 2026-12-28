@@ -1,14 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { genericFixtures, NOW, providerFixtures, type Fixture } from './__fixtures__';
-import {
-  matchAccount,
-  normalizePhone,
-  parseMessage,
-  parseProviderDate,
-  PROVIDER_PARSERS,
-  sourceHash,
-  toParsedMessage,
-} from './index';
+import { matchAccount, normalizePhone, parseMessage, parseProviderDate, PROVIDER_PARSERS, sourceHash } from './index';
 
 /** Array item that must exist (the fixture lists are fixed). */
 function at<T>(list: readonly T[], i: number): T {
@@ -75,15 +67,9 @@ describe('parseMessage', () => {
     const f = at(providerFixtures.mtn_momo, 0);
     const parsed = run(f)!;
     expect(JSON.stringify(parsed)).not.toContain('Message from sender');
-    const body = toParsedMessage(parsed, { id: 'id-1', source: 'paste', account_id: null });
-    expect(JSON.stringify(body)).not.toContain('mobile money account');
-    expect(body).toMatchObject({
-      source: 'paste',
-      source_hash: parsed.source_hash,
-      parser: 'mtn_momo.received@1',
-      amount: 30_000,
-    });
-    expect(body.source_hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(parsed)).not.toContain('mobile money account');
+    expect(parsed).toMatchObject({ parser: 'mtn_momo.received@1', amount: 30_000 });
+    expect(parsed.source_hash).toMatch(/^[a-f0-9]{64}$/);
   });
 });
 

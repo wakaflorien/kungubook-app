@@ -35,11 +35,6 @@ const slug = (s: string) =>
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_|_$/g, '');
 
-/** Sample IDs from the mock's seed data (Keza Uwase's first account and transaction). */
-const SAMPLE_IDS: Record<string, string> = {
-  account_id: '0193a1b2-0000-7000-8000-000000000a01',
-  transaction_id: '0193a1b2-0000-7000-8000-000000000b01',
-};
 const SAMPLE_ID = '0193a1b2-0000-7000-8000-000000000001';
 
 // ------------------------------------------------------------------ schema → sample value
@@ -80,7 +75,7 @@ const PATTERN_SAMPLES: Record<string, string> = {
   '^[A-Z]{2}$': 'RW',
   '^[A-Z]{3}$': 'RWF',
 };
-const idVars = new Set<string>(Object.keys(SAMPLE_IDS));
+const idVars = new Set<string>();
 
 function sample(raw: Schema | undefined, name = '', depth = 0, isCreate = false): unknown {
   const s = merged(raw ?? {});
@@ -261,7 +256,7 @@ for (const [path, item] of Object.entries<Schema>(spec.paths)) {
 const fromLogin = (jsonPath: string, trigger: 'when-expired' | 'never', maxAgeS = 840) =>
   `{% response 'body', '${LOGIN}', 'b64::${Buffer.from(jsonPath).toString('base64')}::46b', '${trigger}', ${maxAgeS} %}`;
 
-const ids = Object.fromEntries([...idVars].sort().map((v) => [v, SAMPLE_IDS[v] ?? SAMPLE_ID]));
+const ids = Object.fromEntries([...idVars].sort().map((v) => [v, SAMPLE_ID]));
 const environments: Schema[] = [
   {
     _id: BASE_ENV,
@@ -309,7 +304,7 @@ const workspace = {
   description: [
     `Generated from ${relative(root, specPath)} (${spec.info?.title} ${spec.info?.version}) by \`pnpm api:insomnia\`.`,
     'Pick an environment, then send any request: sign-in happens on its own with the demo user.',
-    'Start the mock first with `pnpm mock`. Auth, me, devices, accounts and transactions keep state until it restarts;',
+    'Start the mock first with `pnpm mock`. Auth, me and devices keep state until it restarts;',
     'other routes return example data from the spec. Regenerated from the real API spec once the backend publishes it.',
   ].join('\n'),
   scope: 'collection',

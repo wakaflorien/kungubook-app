@@ -1,7 +1,6 @@
 import { http, HttpResponse } from 'msw';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockServer, kezaOf } from '../../mocks/node';
-import { newId } from '../lib/id';
 import { ApiError, UpgradeRequiredError, createApiClient, memoryTokenStore, unwrap, type TokenStore } from './index';
 
 const { server, db, baseUrl } = createMockServer();
@@ -30,11 +29,10 @@ describe('api client', () => {
     const seen: Request[] = [];
     server.events.on('request:start', ({ request }) => void seen.push(request.clone()));
     const api = makeClient();
-    const res = await unwrap(api.GET('/accounts'));
+    const me = await unwrap(api.GET('/me'));
     server.events.removeAllListeners();
 
-    expect(res.total).toEqual({ amount: 3_480_000, currency: 'RWF' });
-    expect(res.data).toHaveLength(5);
+    expect(me.display_name).toBe('Keza Uwase');
     expect(seen[0]!.headers.get('Authorization')).toBe('Bearer mock-access-1');
     expect(seen[0]!.headers.get('X-App-Version')).toBe('0.1.0 (ios)');
   });
@@ -54,9 +52,9 @@ describe('api client', () => {
   it('refreshes once on 401 token_expired, rotates tokens and retries the request', async () => {
     db.accessTokens.clear(); // the stored access token has expired
     const api = makeClient();
-    const res = await unwrap(api.GET('/accounts'));
+    const me = await unwrap(api.GET('/me'));
 
-    expect(res.total.amount).toBe(3_480_000);
+    expect(me.display_name).toBe('Keza Uwase');
     expect(await tokens.get()).toEqual({ accessToken: 'mock-access-2', refreshToken: 'mock-refresh-2' });
     expect(db.refreshTokens.has('mock-refresh-1')).toBe(false); // rotated
     expect(onSignedOut).not.toHaveBeenCalled();
@@ -69,27 +67,18 @@ describe('api client', () => {
       if (request.url.endsWith('/auth/refresh')) refreshCalls += 1;
     });
     const api = makeClient();
-    const results = await Promise.all([
-      unwrap(api.GET('/accounts')),
-      unwrap(api.GET('/transactions')),
-      unwrap(api.GET('/accounts')),
-    ]);
+    const results = await Promise.all([unwrap(api.GET('/me')), unwrap(api.GET('/me')), unwrap(api.GET('/me'))]);
     server.events.removeAllListeners();
 
     expect(results).toHaveLength(3);
     expect(refreshCalls).toBe(1);
   });
 
-  it('replays a POST body after refreshing', async () => {
+  it('replays the body of a change after refreshing', async () => {
     db.accessTokens.clear();
-    const id = newId();
-    const res = await unwrap(
-      makeClient().POST('/transactions', {
-        body: { id, account_id: kezaOf(db).accounts[4]!.id, kind: 'out', amount: 5_000, currency: 'RWF' },
-      }),
-    );
-    expect(res.transaction.id).toBe(id);
-    expect(kezaOf(db).accounts[4]!.balance).toBe(57_600);
+    const me = await unwrap(makeClient().PATCH('/me', { body: { week_starts_on: 0 } }));
+    expect(me.week_starts_on).toBe(0);
+    expect(kezaOf(db).user.week_starts_on).toBe(0);
   });
 
   it('signs out when the refresh token is refused', async () => {
@@ -97,32 +86,34 @@ describe('api client', () => {
     db.refreshTokens.clear();
     const api = makeClient();
 
-    await expect(unwrap(api.GET('/accounts'))).rejects.toMatchObject({ code: 'token_expired', status: 401 });
+    await expect(unwrap(api.GET('/me'))).rejects.toMatchObject({ code: 'token_expired', status: 401 });
     expect(onSignedOut).toHaveBeenCalledOnce();
     expect(await tokens.get()).toBeNull();
   });
 
   it('does not retry other 401 codes', async () => {
     await tokens.clear();
-    await expect(unwrap(makeClient().GET('/accounts'))).rejects.toMatchObject({ code: 'unauthorized' });
+    await expect(unwrap(makeClient().GET('/me'))).rejects.toMatchObject({ code: 'unauthorized' });
     expect(onSignedOut).not.toHaveBeenCalled();
   });
 
   it('maps { error: { code, fields } } to a typed ApiError', async () => {
     const api = makeClient();
     const err = await unwrap(
-      api.POST('/transactions', {
-        body: { id: newId(), account_id: kezaOf(db).accounts[0]!.id, kind: 'out', amount: 0 },
-      }),
+      api.POST('/auth/signup', { body: { email: 'new@example.com', password: 'short', display_name: 'Ama' } }),
     ).catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(ApiError);
-    expect(err).toMatchObject({ code: 'validation_failed', status: 422, fields: { amount: 'must be greater than 0' } });
+    expect(err).toMatchObject({
+      code: 'validation_failed',
+      status: 422,
+      fields: { password: 'Use at least 8 characters' },
+    });
   });
 
   it('turns 426 into UpgradeRequiredError and notifies the app', async () => {
     const api = makeClient('0.0.9');
-    const err = await unwrap(api.GET('/accounts')).catch((e: unknown) => e);
+    const err = await unwrap(api.GET('/me')).catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(UpgradeRequiredError);
     expect(err).toMatchObject({ code: 'upgrade_required', status: 426 });
@@ -130,24 +121,7 @@ describe('api client', () => {
   });
 
   it('reports network failures as code "network"', async () => {
-    server.use(http.get(`${baseUrl}/accounts`, () => HttpResponse.error()));
-    await expect(unwrap(makeClient().GET('/accounts'))).rejects.toMatchObject({ code: 'network', status: 0 });
-  });
-
-  it('remembers created transactions (stateful MSW)', async () => {
-    const api = makeClient();
-    const before = (await unwrap(api.GET('/transactions'))).data.length;
-    const id = newId();
-    await unwrap(
-      api.POST('/transactions', { body: { id, account_id: kezaOf(db).accounts[0]!.id, kind: 'in', amount: 10_000 } }),
-    );
-    // A retried POST with the same id returns the existing row (200), not a second row.
-    await unwrap(
-      api.POST('/transactions', { body: { id, account_id: kezaOf(db).accounts[0]!.id, kind: 'in', amount: 10_000 } }),
-    );
-    const after = await unwrap(api.GET('/transactions'));
-
-    expect(after.data).toHaveLength(before + 1);
-    expect(after.data.some((t) => t.id === id)).toBe(true);
+    server.use(http.get(`${baseUrl}/me`, () => HttpResponse.error()));
+    await expect(unwrap(makeClient().GET('/me'))).rejects.toMatchObject({ code: 'network', status: 0 });
   });
 });
