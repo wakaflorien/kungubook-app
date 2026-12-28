@@ -1,0 +1,13 @@
+{
+  "viewBox": "248 233 558 558",
+  "letter": "M284 244H402V488L646 244H806V250L544 512L806 774V780H646L402 536V780H284Q248 780 248 744V280Q248 244 284 244Z",
+  "ridge": "M598 512L806 304V434L728 512L806 590V720Z",
+  "colors": {
+    "forest": "#0B3B2E",
+    "forestDark": "#072820",
+    "cream": "#FBF6E9",
+    "gold": "#E3B23C",
+    "goldDeep": "#A66F08"
+  },
+  "splashSize": 120
+}

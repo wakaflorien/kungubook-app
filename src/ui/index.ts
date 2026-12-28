@@ -12,6 +12,8 @@ export { Icon } from './Icon';
 export { IconButton } from './IconButton';
 export { ListRow, Tile } from './ListRow';
 export type { TileTone } from './ListRow';
+export { Logo, LogoTile } from './Logo';
+export type { LogoProps } from './Logo';
 export { Segmented } from './Segmented';
 export { Sheet } from './Sheet';
 export { SnackbarHost, showSnackbar } from './Snackbar';
