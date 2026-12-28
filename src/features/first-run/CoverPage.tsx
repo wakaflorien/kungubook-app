@@ -33,7 +33,7 @@ export function CoverPage({ name, children }: { name: string; children: ReactNod
             KunguBook
           </Text>
         </View>
-        {name.trim() ? <LabelPlate name={name} onCover /> : null}
+        {name.trim() ? <LabelPlate name={name} /> : null}
       </View>
       <View style={{ maxHeight: '74%', backgroundColor: t.colors.bg }}>
         <ScrollView

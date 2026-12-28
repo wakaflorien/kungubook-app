@@ -84,7 +84,7 @@ export default function Reminders() {
       }
     >
       <Text variant="body" color="ink2">
-        Money you owe and money owed to you: a week before, the day before, and on the day.
+        For money you owe and money owed to you, KunguBook reminds you a week before, the day before and on the day.
       </Text>
       <Card style={{ padding: t.space.s2 }}>
         <View

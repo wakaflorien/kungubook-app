@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { useRouter } from 'expo-router';
-import { View } from 'react-native';
+import { View, type TextInput } from 'react-native';
 import { CURRENCIES } from '../../../features/accounts/meta';
 import { LabelPlate } from '../../../features/first-run/LabelPlate';
 import { StepScreen } from '../../../features/first-run/StepScreen';
@@ -62,7 +62,6 @@ function LabelledCover({ name }: { name: string }) {
       style={{
         backgroundColor: cover.ground,
         padding: t.space.s4,
-        paddingVertical: t.space.s6,
       }}
     >
       <LabelPlate name={name} />
@@ -82,11 +81,13 @@ function ProfileForm({ initial }: { initial: { name: string; country: string; cu
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [failure, setFailure] = useState<string | null>(null);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
 
   const next = async () => {
     setFailure(null);
     if (!name.trim()) {
-      setError("Add a name so the label isn't blank.");
+      setError('Type your name first.');
+      field.current?.focus();
       return;
     }
     try {
@@ -114,13 +115,14 @@ function ProfileForm({ initial }: { initial: { name: string; country: string; cu
     >
       {failure ? <Banner tone="danger" title="Couldn't save your name" body={failure} /> : null}
       <Input
+        ref={field}
         label="Your name"
         value={name}
         onChangeText={(v) => {
           setName(v);
           setError(undefined);
         }}
-        placeholder="Keza"
+        placeholder="For example, Keza"
         autoComplete="name"
         textContentType="name"
         autoCapitalize="words"

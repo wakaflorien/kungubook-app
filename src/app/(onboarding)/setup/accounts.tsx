@@ -106,8 +106,10 @@ export default function Accounts() {
   const [busy, setBusy] = useState(false);
 
   const created: Account[] = existing.data?.data ?? [];
-  const createdIds = new Set(created.map((a) => a.id));
-  const pending = rows.filter((r) => !createdIds.has(r.id));
+  // A place already in the book leaves the list, also after the app was closed halfway. A second one is "Add another".
+  const inBook = (r: QuickRow) =>
+    created.some((a) => (r.type === 'bank' ? a.type === 'bank' : a.provider === r.provider));
+  const pending = rows.filter((r) => !inBook(r));
   const typedTotal = pending.reduce((sum, r) => sum + (amountFromText(values[r.key] ?? '', currency) ?? 0), 0);
   const total = (existing.data?.total.amount ?? 0) + typedTotal;
 
@@ -182,6 +184,8 @@ export default function Accounts() {
             subtitle={accountSubtitle(a)}
             tile={accountTile(a)}
             end={<Amount value={a.balance} currency={a.currency} />}
+            navigates
+            onPress={() => router.push(`/setup/add-account?id=${a.id}`)}
           />
         ))}
         {pending.map((r, i) => (

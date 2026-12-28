@@ -1,7 +1,15 @@
 import { Stack } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import { HeaderActions } from './nativeHeader';
@@ -32,16 +40,25 @@ export function FlowScreen({ title, onBack, backIcon = 'back', top, children, fo
   // so a page as tall as the scroll view would push its last rows off the screen.
   const [frame, setFrame] = useState(0);
   const overlaid = Platform.OS === 'ios' ? headerHeight + (footer ? 0 : insets.bottom) : 0;
+  const { scroll, onScroll, typing } = useKeyboardRoom(Platform.OS === 'ios' ? headerHeight : 0);
+  // In a sheet the page starts lower than the screen does, which the keyboard's height has to be corrected for.
+  const { height: screen } = useWindowDimensions();
+  const [page, setPage] = useState(screen);
   const close = backIcon === 'close' && onBack;
 
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Math.max(0, screen - page)}
+      onLayout={(e) => setPage(e.nativeEvent.layout.height)}
       style={{ flex: 1, backgroundColor: t.colors.bg }}
     >
       <Stack.Screen options={{ title, headerBackVisible: !close }} />
       {close ? <HeaderActions left={[{ sf: 'xmark', icon: 'close', label: 'Close', onPress: close }]} /> : null}
       <ScrollView
+        ref={scroll}
+        onScroll={onScroll}
+        scrollEventThrottle={32}
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         onLayout={(e) => setFrame(e.nativeEvent.layout.height)}
@@ -65,7 +82,8 @@ export function FlowScreen({ title, onBack, backIcon = 'back', top, children, fo
           style={{
             paddingHorizontal: t.space.s4,
             paddingTop: t.space.s3,
-            paddingBottom: Math.max(insets.bottom, t.space.s4),
+            // The keyboard covers the home indicator, so its room goes to the page.
+            paddingBottom: typing ? t.space.s3 : Math.max(insets.bottom, t.space.s4),
             gap: t.space.s2,
             borderTopWidth: 1,
             borderTopColor: t.colors.line,
@@ -77,4 +95,45 @@ export function FlowScreen({ title, onBack, backIcon = 'back', top, children, fo
       ) : null}
     </KeyboardAvoidingView>
   );
+}
+
+/** Room under a field for its error message, when the page scrolls to show the field above the keyboard. */
+const UNDER_FIELD = 40;
+
+/** Keeps the field being typed in above the keyboard and the pinned button. */
+function useKeyboardRoom(headerHeight: number) {
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const offset = useRef(0);
+  const [typing, setTyping] = useState(false);
+
+  useEffect(() => {
+    const ios = Platform.OS === 'ios';
+    const subs = [
+      Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () => setTyping(true)),
+      Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setTyping(false)),
+      Keyboard.addListener('keyboardDidShow', () => {
+        const page = scroll.current;
+        const field = TextInput.State.currentlyFocusedInput();
+        if (!page || !field) return;
+        page.getNativeScrollRef()?.measureInWindow((_x, pageTop, _w, pageHeight) => {
+          field.measureInWindow((_fx, top, _fw, height) => {
+            const hidden = top + height + UNDER_FIELD - (pageTop + pageHeight);
+            // A tall field stops under the header, so its first line stays in view.
+            const room = top - pageTop - headerHeight;
+            const by = Math.min(hidden, room);
+            if (by > 0) page.scrollTo({ y: offset.current + by });
+          });
+        });
+      }),
+    ];
+    return () => subs.forEach((s) => s.remove());
+  }, [headerHeight]);
+
+  return {
+    scroll,
+    typing,
+    onScroll: (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+      offset.current = e.nativeEvent.contentOffset.y;
+    },
+  };
 }

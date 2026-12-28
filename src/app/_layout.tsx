@@ -33,7 +33,8 @@ import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
 import { useSession, type OnboardingStep } from '../state/session';
 import { ThemeProvider, useTheme } from '../theme';
-import { Button, EmptyState, Icon, SnackbarHost } from '../ui';
+import { brandMark, splashSize } from '../theme/brandMark';
+import { Button, EmptyState, Logo, SnackbarHost } from '../ui';
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -103,12 +104,12 @@ function PrivacyCover() {
         left: 0,
         right: 0,
         bottom: 0,
-        backgroundColor: t.colors.navy,
+        backgroundColor: t.scheme === 'dark' ? brandMark.forestDark : brandMark.forest,
         alignItems: 'center',
         justifyContent: 'center',
       }}
     >
-      <Icon name="menu_book" size={56} color="onNavy" />
+      <Logo size={splashSize} />
     </View>
   );
 }

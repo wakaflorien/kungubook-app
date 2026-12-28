@@ -8,7 +8,7 @@ import { PIN_LENGTH } from '../../lib/security/pin-lock';
 import { authenticateWithBiometrics, biometricInfo, type BiometricInfo } from '../../platform/biometrics';
 import { greetingName, useSession } from '../../state/session';
 import { useTheme } from '../../theme';
-import { PinPad, Text, Tile } from '../../ui';
+import { LogoTile, PinPad, Text } from '../../ui';
 
 type Message = { text: string; tone: 'ink2' | 'danger' } | undefined;
 
@@ -107,7 +107,7 @@ export default function Lock() {
       }}
     >
       <View style={{ alignItems: 'center', gap: t.space.s3 }}>
-        <Tile icon="menu_book" tone="brand" size={48} />
+        <LogoTile size={56} />
         <Text variant="title2" accessibilityRole="header">
           {profile ? `Welcome back, ${greetingName(profile)}` : 'Welcome back'}
         </Text>

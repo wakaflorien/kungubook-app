@@ -34,10 +34,8 @@ export default function Capture() {
   const router = useRouter();
   const goToStep = useSession((s) => s.goToStep);
   const accounts = useAccounts().data?.data ?? [];
-  const named = accounts.filter((a) => a.type === 'mobile_money' || a.type === 'bank').map((a) => a.name ?? '');
   const hasMomo = accounts.some((a) => a.type === 'mobile_money');
   const sample = !hasMomo && accounts.some((a) => a.type === 'bank') ? BANK : MOMO;
-  const who = named.length === 0 || named.length > 2 ? 'your messages' : named.join(' and ');
 
   const next = async () => {
     await goToStep('reminders');
@@ -47,16 +45,17 @@ export default function Capture() {
   return (
     <StepScreen
       step="capture"
-      title={`Let ${who} do the writing`}
+      title="Paste it, don't type it"
       footer={<Button label="Continue" block onPress={() => void next()} />}
     >
       <MessageToLine sample={sample} />
       <Text variant="body" color="ink2">
-        Tap + and paste a payment message, and KunguBook fills in the rest. You can also set it up there to record new
-        messages by itself.
+        Once your book is open, tap + and paste a MoMo or bank message. You can also have new ones recorded
+        automatically.
       </Text>
       <Text variant="sub" color="ink2">
-        Message text stays on your phone. Only the amount, date and account are saved.
+        The message itself stays on your phone. Only the payment is saved: amount, date, name, account, balance and
+        reference.
       </Text>
     </StepScreen>
   );
