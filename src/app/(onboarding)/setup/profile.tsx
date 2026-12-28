@@ -4,9 +4,7 @@ import { View, type TextInput } from 'react-native';
 import { CURRENCIES } from '../../../features/accounts/meta';
 import { LabelPlate } from '../../../features/first-run/LabelPlate';
 import { StepScreen } from '../../../features/first-run/StepScreen';
-import { useMe, useUpdateMe } from '../../../features/me/useMe';
-import { authErrorMessage } from '../../../lib/auth/auth-service';
-import { typedName } from '../../../lib/first-run/quiet-book';
+import { NEW_PROFILE } from '../../../lib/profile';
 import { haptic } from '../../../platform/haptics';
 import { useSession } from '../../../state/session';
 import { useTheme } from '../../../theme';
@@ -29,31 +27,6 @@ const WEEK_STARTS = [
 const labelOf = (options: { value: string; label: string }[], value: string) =>
   options.find((o) => o.value === value)?.label ?? value;
 
-/** Screen 22 · Whose book is this? (step 1 of 4): the name goes on the label as it's typed. */
-export default function Profile() {
-  const me = useMe();
-  const profile = useSession((s) => s.profile);
-  // Wait for GET /me so the form starts from the server's values (keyed: mounts once with them).
-  if (me.isPending)
-    return (
-      <StepScreen step="profile" title="Whose book is this?">
-        {null}
-      </StepScreen>
-    );
-  const u = me.data;
-  return (
-    <ProfileForm
-      key={u?.id ?? 'new'}
-      initial={{
-        name: typedName(u?.display_name ?? profile?.name, u?.email ?? profile?.email),
-        country: u?.country ?? 'RW',
-        currency: u?.base_currency ?? 'RWF',
-        weekStart: String(u?.week_starts_on ?? 1),
-      }}
-    />
-  );
-}
-
 /** A strip of the cover with the label on it. */
 function LabelledCover({ name }: { name: string }) {
   const t = useTheme();
@@ -69,43 +42,42 @@ function LabelledCover({ name }: { name: string }) {
   );
 }
 
-function ProfileForm({ initial }: { initial: { name: string; country: string; currency: string; weekStart: string } }) {
+/** Screen 22 · Whose book is this? (step 1 of 4): the name goes on the label as it's typed, and stays on this phone. */
+export default function ProfileStep() {
   const t = useTheme();
   const router = useRouter();
   const { setProfile, goToStep } = useSession();
-  const update = useUpdateMe();
+  const [initial] = useState(() => useSession.getState().profile ?? NEW_PROFILE);
   const [name, setName] = useState(initial.name);
   const [country, setCountry] = useState(initial.country);
   const [currency, setCurrency] = useState(initial.currency);
-  const [weekStart, setWeekStart] = useState(initial.weekStart);
+  const [weekStart, setWeekStart] = useState(String(initial.weekStartsOn));
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   // The last letters typed: Next can come before the screen has redrawn with them.
   const typed = useRef(initial.name);
 
   const next = async () => {
-    setFailure(null);
+    setFailed(false);
     const latest = typed.current.trim();
     if (!latest) {
       setError('Type your name first.');
       field.current?.focus();
       return;
     }
+    setBusy(true);
     try {
-      const user = await update.mutateAsync({
-        display_name: latest,
-        country,
-        base_currency: currency,
-        week_starts_on: Number(weekStart),
-      });
-      await setProfile({ name: user.display_name ?? latest, email: user.email });
+      await setProfile({ name: latest, country, currency, weekStartsOn: Number(weekStart) });
       haptic.snap();
       await goToStep('accounts');
       router.push('/setup/accounts');
-    } catch (e) {
-      setFailure(authErrorMessage(e));
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -114,9 +86,9 @@ function ProfileForm({ initial }: { initial: { name: string; country: string; cu
       step="profile"
       title="Whose book is this?"
       cover={<LabelledCover name={name} />}
-      footer={<Button label="Put my name on it" block loading={update.isPending} onPress={() => void next()} />}
+      footer={<Button label="Put my name on it" block loading={busy} onPress={() => void next()} />}
     >
-      {failure ? <Banner tone="danger" title="Couldn't save your name" body={failure} /> : null}
+      {failed ? <Banner tone="danger" title="Couldn't save your name" body="Try again." /> : null}
       <Input
         ref={field}
         label="Your name"

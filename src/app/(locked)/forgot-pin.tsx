@@ -1,88 +1,111 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable } from 'react-native';
-import { auth, pinLock } from '../../config/api';
-import { authErrorMessage } from '../../lib/auth/auth-service';
+import { Alert } from 'react-native';
+import { authenticateWithBiometrics, biometricInfo, type BiometricInfo } from '../../platform/biometrics';
 import { useSession } from '../../state/session';
-import { useTheme } from '../../theme';
-import { Banner, Button, FlowScreen, Input, Text } from '../../ui';
+import { Banner, Button, FlowScreen, Text } from '../../ui';
 
-/** Screen 74 · Forgot PIN: confirm the account password, then choose a new PIN (US-02). */
+/**
+ * Screen 74 · Forgot PIN: Face ID or a fingerprint, then a new PIN (US-02). Only when it already opens this book:
+ * someone who chose "only my PIN" may share the phone. Without it, the only way on is to erase (backups: L2).
+ */
 export default function ForgotPin() {
-  const t = useTheme();
   const router = useRouter();
-  const { profile, eraseBook } = useSession();
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | undefined>();
-  const [failure, setFailure] = useState<string | null>(null);
-  const [tooManyTries, setTooManyTries] = useState(false);
+  const { biometricsEnabled, allowPinReset, eraseBook } = useSession();
+  const [bio, setBio] = useState<BiometricInfo | null>(null);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void pinLock.passwordRequired().then(setTooManyTries);
+    void biometricInfo()
+      .catch(() => ({ available: false, label: '', icon: '' }))
+      .then(setBio);
   }, []);
 
-  const next = async () => {
-    setError(undefined);
-    setFailure(null);
-    if (!password) {
-      setError('Enter your account password.');
-      return;
-    }
+  const confirm = async () => {
+    setFailed(false);
     setBusy(true);
     try {
-      if (await auth.verifyPassword(password)) router.replace('/new-pin');
-      else setError("That password doesn't match. Try again or reset it.");
-    } catch (e) {
-      setFailure(authErrorMessage(e));
+      if (await authenticateWithBiometrics('Choose a new PIN', 'Cancel')) {
+        allowPinReset();
+        router.replace('/new-pin');
+      } else setFailed(true);
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
   };
 
-  const forgotPasswordToo = () =>
+  const erase = () =>
     Alert.alert(
       'Erase this book?',
-      "This phone has the only copy of your book. Without the PIN or the password, all that's left is to erase it and start again. This can't be undone.",
+      "Every account and payment in it will be deleted. This phone has the only copy, so this can't be undone.",
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Erase', style: 'destructive', onPress: () => void eraseBook() },
+        {
+          text: 'Erase',
+          style: 'destructive',
+          onPress: () => {
+            setBusy(true);
+            void eraseBook().catch(() => {
+              setBusy(false);
+              Alert.alert("Couldn't erase your book", 'Close KunguBook, open it again and retry.');
+            });
+          },
+        },
       ],
     );
+
+  // Nothing to say until the phone has answered, a moment later.
+  if (!bio) return <FlowScreen title="Forgot PIN">{null}</FlowScreen>;
+
+  if (biometricsEnabled && bio.available) {
+    return (
+      <FlowScreen
+        title="Forgot PIN"
+        footer={
+          <>
+            <Button label={`Continue with ${bio.label}`} block loading={busy} onPress={() => void confirm()} />
+            <Button label="Erase this book instead" variant="ghost" block disabled={busy} onPress={erase} />
+          </>
+        }
+      >
+        <Text variant="title1" accessibilityRole="header">
+          Choose a new PIN
+        </Text>
+        <Text variant="body" color="ink2">
+          First show it&apos;s you with {bio.label}. Everything in your book stays as it is.
+        </Text>
+        {failed ? (
+          <Banner tone="danger" title={`${sentence(bio.label)} didn't work`} body="Try again when you're ready." />
+        ) : null}
+      </FlowScreen>
+    );
+  }
 
   return (
     <FlowScreen
       title="Forgot PIN"
-      onBack={tooManyTries ? undefined : () => router.back()}
-      footer={<Button label="Continue" block loading={busy} onPress={next} />}
+      footer={
+        <>
+          <Button label="Try my PIN again" block disabled={busy} onPress={() => router.back()} />
+          <Button label="Erase this book" variant="danger" block loading={busy} onPress={erase} />
+        </>
+      }
     >
-      {tooManyTries ? (
-        <Banner tone="warn" title="Too many wrong PINs" body="Confirm your password to choose a new PIN." />
-      ) : null}
-      <Text variant="body" color="ink2">
-        To set a new PIN, confirm it&apos;s you with your account password. Your data stays on this phone.
+      <Text variant="title1" accessibilityRole="header">
+        Only your PIN opens this book
       </Text>
-      {failure ? <Banner tone="danger" title="Couldn't check your password" body={failure} /> : null}
-      <Input label="Account email" value={profile?.email ?? ''} editable={false} />
-      <Input
-        label="Password"
-        value={password}
-        onChangeText={setPassword}
-        secure
-        autoComplete="current-password"
-        textContentType="password"
-        error={error}
-        onSubmitEditing={next}
-      />
-      <Pressable
-        accessibilityRole="button"
-        onPress={forgotPasswordToo}
-        style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}
-      >
-        <Text variant="row" color="brand" style={{ fontFamily: t.type.title3.fontFamily }}>
-          Forgot your password too?
-        </Text>
-      </Pressable>
+      <Text variant="body" color="ink2">
+        KunguBook keeps no copy of it, so nobody can send you a new one. Take your time: wrong PINs never delete
+        anything.
+      </Text>
+      <Text variant="body" color="ink2">
+        If you can&apos;t remember it, you can erase this book and start a new one.
+      </Text>
     </FlowScreen>
   );
 }
+
+const sentence = (label: string) => `${label.charAt(0).toUpperCase()}${label.slice(1)}`;

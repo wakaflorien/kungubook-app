@@ -4,7 +4,7 @@
 
 KunguBook is a personal finance app for Rwanda (RWF by default, other currencies allowed). This repo is the app for iPhone and Android, built with Expo SDK 58, Expo Router and strict TypeScript.
 
-The ledger lives only on the phone: accounts, payments and balances are saved and worked out in an encrypted database, with no server. Signing in, the name and the main currency still come from the KunguBook API, which is a **mock** for now. That changes next (`../docs/07-remaining-tasks.md`, step 3).
+The ledger lives only on the phone: accounts, payments and balances are saved and worked out in an encrypted database, with no server. Nobody needs an account: _Start my book_ goes straight to setup, and the name, main currency and PIN stay on the phone. The sign-in, push and API code is kept for premium, against a **mock** API, but no screen leads to it.
 
 ```
 my-finance/                  parent folder (not a repo)
@@ -37,8 +37,8 @@ pnpm mock          # terminal 1: mock API on http://localhost:4010
 pnpm ios           # terminal 2: or `pnpm start`, then press i / a
 ```
 
-The app opens on Welcome. **Create account** runs the full onboarding (4 steps); **I already have an account** signs in.
-The seeded demo user is `keza@example.com` / `kungubook-demo` (fictional, mock only). Signing in no longer downloads her accounts, because the ledger isn't on the server.
+The app opens on Welcome. **Start my book** runs the setup (4 steps) and needs no server, so `pnpm mock` is only for work on the account screens. Open those with a link while there is no book yet, for example `kungubook://sign-in`.
+The seeded demo user is `keza@example.com` / `kungubook-demo` (fictional, mock only). Signing in doesn't download any accounts, because the ledger isn't on the server.
 
 ### The mock API
 
@@ -76,7 +76,8 @@ Screens read and write the local database (`src/db`) through the repositories, n
 ## Security model (M1)
 
 - **Tokens** live in the Keychain / Keystore (`expo-secure-store`, this device only). Every request carries the bearer token; on `401 token_expired` the client refreshes once (refresh tokens rotate) and retries; if the refresh is refused the app forgets the tokens and keeps the ledger.
-- **PIN**: 4 digits, stored only as a salted, iterated SHA-256 hash (native digest, ~0.6–0.8 s to set or check in debug builds) in secure storage. 5 wrong PINs → 30 s wait; 10 → the account password is required (Forgot PIN). Biometrics (Face ID / fingerprint) can unlock instead.
+- **PIN**: 4 digits, stored only as a salted, iterated SHA-256 hash (native digest, ~0.6–0.8 s to set or check in debug builds) in secure storage. 5 wrong PINs → 30 s wait, doubling after every 5 more, up to an hour. Wrong PINs never delete anything or close the book for good. Biometrics (Face ID / fingerprint) can unlock instead.
+- **Forgot PIN**: Face ID or a fingerprint, if it already opens the book, then a new PIN. Otherwise the only way on is to erase and start again, until backups exist. The new PIN screen refuses to work without that check, also when a link opens it.
 - **Auto-lock** after 1 minute in the background and on every cold start; the app-switcher snapshot is covered on iPhone and left out by the system on Android (`plugins/withHiddenRecentsPreview.js`). On Android 12 and older that also blocks screenshots in the app.
 - **Local cache**: SQLite encrypted with SQLCipher, key in secure storage. _Erase this book_ (Home › account button) deletes the database, its key, the PIN and the tokens.
 

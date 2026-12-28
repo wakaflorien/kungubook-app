@@ -77,11 +77,9 @@ export function PinPad({ value, length = 4, onChange, biometric, disabled, messa
     });
   }, [shakeKey, shake]);
 
-  // Taps can arrive faster than re-renders; build each new value from the latest one, not a stale prop.
+  // Taps can arrive faster than re-renders, so each new value is built from the last one sent. It is never read back
+  // from `value`: a late render would undo the tap that came after it. Screens only clear a full PIN, handled below.
   const latest = useRef(value);
-  useEffect(() => {
-    latest.current = value;
-  }, [value]);
   const update = (next: string) => {
     // A full PIN is always consumed by the screen (checked or stored, then cleared), so start the next
     // entry from empty right away instead of waiting for the cleared value to come back as a prop.

@@ -5,7 +5,7 @@ import { useNativeHeaderOptions } from '../../ui/nativeHeader';
 
 export const unstable_settings = { anchor: 'setup/profile' };
 
-/** Onboarding (US-01): the four steps of a new book, or only the PIN after a sign-in on a new phone. */
+/** Onboarding (US-01): the four steps of a new book. */
 export default function OnboardingLayout() {
   const headerOptions = useNativeHeaderOptions();
   const router = useRouter();
@@ -13,13 +13,12 @@ export default function OnboardingLayout() {
 
   const [restoring, setRestoring] = useState(() => useSession.getState().step !== 'profile');
 
-  // The group opens on its anchor. Once this navigator exists, go to the saved step: straight to the PIN after a
-  // sign-in, or back where the user left off, with the earlier steps underneath so Back still works.
+  // The group opens on its anchor. Once this navigator exists, go back to where the user left off, with the earlier
+  // steps underneath so Back still works.
   useEffect(() => {
-    const { step, mode } = useSession.getState();
+    const { step } = useSession.getState();
     if (pathname === `/setup/${step}`) return;
-    if (mode === 'returning') router.replace(`/setup/${step}`);
-    else for (const s of ONBOARDING_STEPS.slice(1, ONBOARDING_STEPS.indexOf(step) + 1)) router.push(`/setup/${s}`);
+    for (const s of ONBOARDING_STEPS.slice(1, ONBOARDING_STEPS.indexOf(step) + 1)) router.push(`/setup/${s}`);
     // Only on mount: later steps are pushed by the screens themselves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
