@@ -61,6 +61,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     './plugins/withRecordMessageIntent',
     './plugins/withPaymentSmsReceiver',
+    './plugins/withHiddenRecentsPreview',
     'expo-font',
     [
       'expo-splash-screen',
