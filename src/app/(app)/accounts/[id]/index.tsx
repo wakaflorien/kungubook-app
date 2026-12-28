@@ -1,20 +1,25 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { formatMoney } from '../../../../lib/money';
+import { Balance, BalanceHeading } from '../../../../features/accounts/Balance';
+import { useBalances } from '../../../../state/balances';
 import { PROVIDERS, typeLabel } from '../../../../features/accounts/meta';
 import { useAccount, useAccounts } from '../../../../features/accounts/useAccounts';
 import { TransactionRow } from '../../../../features/transactions/TransactionRow';
 import { useTransactions } from '../../../../features/transactions/useTransactions';
 import { useTheme } from '../../../../theme';
-import { Amount, Banner, Card, EmptyState, HeaderActions, Screen, SectionHeader, Text } from '../../../../ui';
+import { Banner, Card, EmptyState, HeaderActions, Screen, SectionHeader, Text } from '../../../../ui';
 
-function Row({ label, value, divider }: { label: string; value: string; divider?: boolean }) {
+function Row({ label, value, divider }: { label: string; value: ReactNode; divider?: boolean }) {
   const t = useTheme();
   return (
     <View
       style={{
         flexDirection: 'row',
         justifyContent: 'space-between',
+        // An amount can't break across lines, so at large text sizes it moves under its label.
+        flexWrap: typeof value === 'string' ? 'nowrap' : 'wrap',
         alignItems: 'center',
         gap: t.space.s3,
         minHeight: 52,
@@ -26,9 +31,13 @@ function Row({ label, value, divider }: { label: string; value: string; divider?
       <Text variant="row" color="ink2">
         {label}
       </Text>
-      <Text variant="row" style={{ flexShrink: 1, textAlign: 'right' }}>
-        {value}
-      </Text>
+      {typeof value === 'string' ? (
+        <Text variant="row" style={{ flexShrink: 1, textAlign: 'right' }}>
+          {value}
+        </Text>
+      ) : (
+        value
+      )}
     </View>
   );
 }
@@ -70,6 +79,7 @@ function AccountTransactions({ id }: { id: string }) {
 export default function AccountDetail() {
   const t = useTheme();
   const router = useRouter();
+  const shown = useBalances((s) => s.shown);
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data: account, isError } = useAccount(id);
   const linked = useAccounts().data?.data.find((a) => a.id === account?.linked_account_id);
@@ -93,11 +103,12 @@ export default function AccountDetail() {
         ]}
       />
       <View style={{ gap: t.space.s2 }}>
-        <Text variant="sub" color="ink2">
-          Balance{account.number_last ? ` · •••• ${account.number_last}` : ''}
-        </Text>
-        <Amount value={account.balance} currency={account.currency} variant="hero" />
-        {account.currency !== 'RWF' && account.balance_base !== account.balance ? (
+        <BalanceHeading
+          label={`Balance${account.number_last ? ` · •••• ${account.number_last}` : ''}`}
+          value={account.balance}
+          currency={account.currency}
+        />
+        {shown && account.currency !== 'RWF' && account.balance_base !== account.balance ? (
           <Text variant="sub" color="ink2">
             ≈ {formatMoney(account.balance_base, 'RWF')}
           </Text>
@@ -107,8 +118,16 @@ export default function AccountDetail() {
       {mismatch ? (
         <Banner
           tone="warn"
-          title={`${account.name} is ${formatMoney(Math.abs((account.last_reported_balance as number) - account.balance), account.currency ?? 'RWF')} off`}
-          body={`Your last message says ${formatMoney(account.last_reported_balance as number, account.currency ?? 'RWF')}. A transaction may be missing.`}
+          title={
+            shown
+              ? `${account.name} is ${formatMoney(Math.abs((account.last_reported_balance as number) - account.balance), account.currency ?? 'RWF')} off`
+              : `${account.name} doesn't match your last message`
+          }
+          body={
+            shown
+              ? `Your last message says ${formatMoney(account.last_reported_balance as number, account.currency ?? 'RWF')}. A transaction may be missing.`
+              : 'A transaction may be missing. Show balances to see the difference.'
+          }
         />
       ) : null}
 
@@ -122,7 +141,7 @@ export default function AccountDetail() {
         <Row
           divider
           label="Opening balance"
-          value={formatMoney(account.opening_balance ?? 0, account.currency ?? 'RWF')}
+          value={<Balance value={account.opening_balance ?? 0} currency={account.currency} />}
         />
         <Row divider label="In total balance" value={account.include_in_total ? 'Yes' : 'No'} />
       </Card>

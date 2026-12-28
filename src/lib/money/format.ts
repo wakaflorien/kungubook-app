@@ -66,3 +66,8 @@ export function formatMoney(minor: number, currency: string, options: FormatMone
 
   return `${prefix}${code} ${body}`;
 }
+
+/** A hidden amount: `RWF ••••••`. Always the same dots, so they give away neither its size nor its sign. */
+export function hiddenMoney(currency: string): string {
+  return `${currency.toUpperCase()} ••••••`;
+}
