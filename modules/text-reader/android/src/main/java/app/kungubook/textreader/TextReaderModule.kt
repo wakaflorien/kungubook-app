@@ -1,6 +1,7 @@
 package app.kungubook.textreader
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -40,6 +41,13 @@ class TextReaderModule : Module() {
         }
       } finally {
         recognizer.close()
+      }
+    }
+
+    /** The name of a picked file. Its address holds only an ID, such as "document:17". */
+    AsyncFunction("fileName") { uri: Uri ->
+      context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
       }
     }
 

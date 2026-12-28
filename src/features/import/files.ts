@@ -25,7 +25,10 @@ export function forget(file: File) {
 export async function pickStatement(): Promise<PickedFile | null> {
   // Phones disagree on the type of a CSV file, so any file can be picked and is checked when it's read.
   const picked = await File.pickFileAsync({ mimeTypes: '*/*' });
-  return picked.canceled ? null : { name: picked.result.name, file: picked.result };
+  if (picked.canceled) return null;
+  const file = picked.result;
+  const name = await textReader?.fileName?.(file.uri).catch(() => null);
+  return { name: name || file.name, file };
 }
 
 const startsWith = (bytes: Uint8Array, ...values: number[]) => values.every((v, i) => bytes[i] === v);
