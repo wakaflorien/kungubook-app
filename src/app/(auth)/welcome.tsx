@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ExpoGoBanner } from '../../features/security/ExpoGoBanner';
 import { useTheme } from '../../theme';
 import { Amount, Button, Card, Icon, Text, Tile } from '../../ui';
 
@@ -23,6 +24,7 @@ export default function Welcome() {
           <Tile icon="menu_book" tone="brand" />
           <Text variant="title3">KunguBook</Text>
         </View>
+        <ExpoGoBanner />
         <View style={{ gap: t.space.s3 }}>
           <Text variant="title1" accessibilityRole="header">
             Every franc in one place.

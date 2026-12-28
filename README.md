@@ -160,7 +160,7 @@ api-collections/    local Insomnia collection from pnpm api:insomnia (git-ignore
 
 These need your accounts or a real device, so they weren't done here:
 
-- **Development build** (needed for SQLCipher, Google sign-in, push and Face ID prompts in your own app identity): `eas build --profile development --platform ios` (simulator) or `--platform android`, then `pnpm start` and open it. Expo Go works for everything else.
+- **Development build** (needed for SQLCipher, Google sign-in, push and Face ID prompts in your own app identity): `eas build --profile development --platform ios` (simulator) or `--platform android`, then `pnpm start` and open it. Expo Go works for everything else. The database isn't encrypted in Expo Go, so use sample data only; an installed build without SQLCipher refuses to open.
 - **Sign in with Apple**: enable the _Sign in with Apple_ capability for `app.kungubook.mobile` in your Apple Developer account (EAS can do it on the first build). In Expo Go it signs in with Expo Go's identity, so the API must accept that audience only in development.
 - **Sign in with Google**: create OAuth client IDs in Google Cloud (iOS + Web; Android uses the SHA-1 of the signing key), then set `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` and `GOOGLE_IOS_URL_SCHEME` (the reversed iOS client ID) as EAS environment variables. Until then the Google button says it isn't set up.
 - **Push notifications**: on a physical phone with a dev build, accept the permission on step 4; the app registers its Expo push token with `POST /me/devices`. Simulators and Expo Go on Android register the device without a token.
