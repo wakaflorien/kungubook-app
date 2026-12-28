@@ -39,13 +39,18 @@ export const useActivityFilters = create<
   ActivityFilters & { set: (patch: Partial<ActivityFilters>) => void; reset: () => void }
 >()((set) => ({ ...DEFAULT_FILTERS, set: (patch) => set(patch), reset: () => set(DEFAULT_FILTERS) }));
 
-/** How many filters differ from the defaults (shown on the Filters chip). */
+/** How many filters narrow the list (shown on the Filters chip). "This month" counts, although it is the default. */
 export const activeFilterCount = (f: ActivityFilters) =>
-  (f.period !== DEFAULT_FILTERS.period ? 1 : 0) +
+  (f.period !== 'all' ? 1 : 0) +
   (f.directions.length ? 1 : 0) +
   (f.accountIds.length ? 1 : 0) +
   (f.sources.length ? 1 : 0) +
   (f.statuses.length ? 1 : 0);
+
+/** Whether "Reset" would change anything besides the search. */
+export const filtersChanged = (f: ActivityFilters) =>
+  f.period !== DEFAULT_FILTERS.period ||
+  f.directions.length + f.accountIds.length + f.sources.length + f.statuses.length > 0;
 
 export const today = () => dayKey(new Date().toISOString());
 

@@ -1,4 +1,4 @@
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { useTheme, type ColorName } from '../theme';
 import { Icon } from './Icon';
 import { Text } from './Text';
@@ -12,6 +12,12 @@ export interface ChipProps {
   count?: number;
   onPress?: () => void;
 }
+
+/**
+ * Android can measure a label a pixel too narrow and then hide its last word ("Airtel Money" became "Airtel").
+ * A space at the end leaves room for that pixel, and the negative margin takes its width back.
+ */
+const SLACK = Platform.OS === 'android' ? { text: ' ', margin: -4 } : { text: '', margin: 0 };
 
 /** 36px filter chip; the touch area is padded to 44px. */
 export function Chip({ label, icon, selected, tone = 'default', count, onPress }: ChipProps) {
@@ -50,9 +56,13 @@ export function Chip({ label, icon, selected, tone = 'default', count, onPress }
       <Text
         variant="sub"
         color={fg}
-        style={{ fontSize: 14, fontFamily: bold ? t.type.title3.fontFamily : t.type.row.fontFamily }}
+        style={{
+          fontSize: 14,
+          fontFamily: bold ? t.type.title3.fontFamily : t.type.row.fontFamily,
+          marginRight: SLACK.margin,
+        }}
       >
-        {label}
+        {label + SLACK.text}
       </Text>
       {count !== undefined ? (
         <View
