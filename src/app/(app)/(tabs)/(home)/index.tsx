@@ -123,38 +123,64 @@ function RowsSkeleton({ rows = 3 }: { rows?: number }) {
   );
 }
 
-/** Home's "Recent": the latest five, transfers shown once. */
-function Recent() {
+/** Home's "Recent": the latest five, transfers shown once. A book with nothing in it yet offers the first one. */
+function Recent({ hasAccounts }: { hasAccounts: boolean }) {
   const t = useTheme();
   const router = useRouter();
-  const { data } = useTransactions({ limit: 5 });
-  if (!data?.length) return null;
+  const { data, isPending, refetch } = useTransactions({ limit: 5 });
+  // Without an account there is nothing to add to: "Add your first account" above is the one next step.
+  if (!hasAccounts && !data?.length) return null;
   return (
     <View style={{ gap: t.space.s3 }}>
       <SectionHeader
         title="Recent"
         action={
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.navigate('/activity')}
-            style={{ minHeight: 44, justifyContent: 'center' }}
-          >
-            <Text variant="row" color="brand" style={{ fontFamily: t.type.title3.fontFamily }}>
-              See all
-            </Text>
-          </Pressable>
+          data?.length ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.navigate('/activity')}
+              style={{ minHeight: 44, justifyContent: 'center' }}
+            >
+              <Text variant="row" color="brand" style={{ fontFamily: t.type.title3.fontFamily }}>
+                See all
+              </Text>
+            </Pressable>
+          ) : undefined
         }
       />
-      <Card variant="flush">
-        {data.slice(0, 5).map((item, i) => (
-          <TransactionRow
-            key={item.txn.id}
-            item={item}
-            divider={i > 0}
-            onPress={() => router.push(`/transactions/${item.txn.id}`)}
-          />
-        ))}
-      </Card>
+      {isPending ? (
+        <RowsSkeleton />
+      ) : data?.length ? (
+        <Card variant="flush">
+          {data.slice(0, 5).map((item, i) => (
+            <TransactionRow
+              key={item.txn.id}
+              item={item}
+              divider={i > 0}
+              onPress={() => router.push(`/transactions/${item.txn.id}`)}
+            />
+          ))}
+        </Card>
+      ) : (
+        <Card>
+          {data ? (
+            <EmptyState
+              icon="receipt_long"
+              title="No activities yet"
+              body="The latest ones you add, paste or import show up here."
+              action={{ label: 'Add an activity', onPress: () => router.push('/add') }}
+            />
+          ) : (
+            <EmptyState
+              icon="error"
+              tone="danger"
+              title="Couldn't load your activities"
+              body="They are still saved on this phone. Try again, or close KunguBook and open it again."
+              action={{ label: 'Try again', onPress: () => void refetch() }}
+            />
+          )}
+        </Card>
+      )}
     </View>
   );
 }
@@ -262,7 +288,7 @@ export default function HomeScreen() {
               />
             </Card>
           )}
-          <Recent />
+          <Recent hasAccounts={data.data.length > 0} />
         </>
       ) : null}
     </Screen>
