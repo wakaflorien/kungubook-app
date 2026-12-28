@@ -77,7 +77,7 @@ Screens read and write the local database (`src/db`), never the API directly, so
 
 - **Tokens** live in the Keychain / Keystore (`expo-secure-store`, this device only). Every request carries the bearer token; on `401 token_expired` the client refreshes once (refresh tokens rotate) and retries; if the refresh is refused the app signs out and wipes local data.
 - **PIN**: 4 digits, stored only as a salted, iterated SHA-256 hash (native digest, ~0.6–0.8 s to set or check in debug builds) in secure storage. 5 wrong PINs → 30 s wait; 10 → the account password is required (Forgot PIN). Biometrics (Face ID / fingerprint) can unlock instead.
-- **Auto-lock** after 1 minute in the background and on every cold start; the app-switcher snapshot is covered.
+- **Auto-lock** after 1 minute in the background and on every cold start; the app-switcher snapshot is covered on iPhone and left out by the system on Android (`plugins/withHiddenRecentsPreview.js`). On Android 12 and older that also blocks screenshots in the app.
 - **Local cache**: SQLite encrypted with SQLCipher, key in secure storage. Signing out deletes the database, its key, the PIN and the tokens.
 
 ## Scripts

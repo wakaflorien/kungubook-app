@@ -63,6 +63,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     './plugins/withRecordMessageIntent',
     './plugins/withPaymentSmsReceiver',
+    './plugins/withHiddenRecentsPreview',
     [
       'expo-image-picker',
       {
