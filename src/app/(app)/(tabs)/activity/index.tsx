@@ -1,8 +1,6 @@
 import { Stack, useRouter } from 'expo-router';
 import { Platform, ScrollView, View } from 'react-native';
 import { useAccounts } from '../../../../features/accounts/useAccounts';
-import { useRefresh } from '../../../../features/sync/useLocalQuery';
-import { SyncBanner } from '../../../../features/sync/SyncBanner';
 import { TransactionRow, dayLabel } from '../../../../features/transactions/TransactionRow';
 import {
   activeFilterCount,
@@ -36,7 +34,6 @@ export default function ActivityScreen() {
   const { data: latest } = useTransactions({ limit: 1 });
   const { data: sums } = useTransactionTotals(query);
   const accounts = useAccounts().data?.data ?? [];
-  const { refreshing, refresh } = useRefresh();
   const openFilters = () => router.push('/activity-filters');
 
   const groups = groupByDay((items ?? []).map((i) => ({ ...i.txn, item: i })));
@@ -75,7 +72,7 @@ export default function ActivityScreen() {
           };
 
   return (
-    <Screen title="Activity" refreshing={refreshing} onRefresh={() => void refresh()}>
+    <Screen title="Activity">
       {/* iOS: native search in the glass header. Android: our own search bar in the page (see SearchBar). */}
       {Platform.OS === 'ios' ? (
         <Stack.Screen
@@ -92,7 +89,6 @@ export default function ActivityScreen() {
       ) : (
         <SearchBar value={filters.q} onChangeText={(q) => filters.set({ q })} placeholder={SEARCH_PLACEHOLDER} />
       )}
-      <SyncBanner />
 
       <ScrollView
         horizontal

@@ -1,13 +1,5 @@
 import type { Account, components, Transaction } from '../api';
-import {
-  dayKey,
-  effectOfChange,
-  splitProblem,
-  startOfDay,
-  totals,
-  type BalanceEffect,
-  type Totals,
-} from '../lib/ledger';
+import { balanceEffect, dayKey, splitProblem, startOfDay, totals, type Totals } from '../lib/ledger';
 import { bestDuplicate, findDuplicates, mergeDuplicate, type DuplicateMatch, type MergeRow } from '../lib/dedupe';
 import { sameTransfer, type TransferSide } from '../lib/dedupe/transfer';
 import { parseMessage } from '../lib/parsers';
@@ -26,20 +18,35 @@ type AccountInput = components['schemas']['AccountInput'];
  * A transaction as stored locally. The generated `Transaction` marks every field optional (how the spec
  * composes allOf); these are always present on a saved row.
  */
-export type Txn = Transaction & {
+export type Txn = Omit<Transaction, 'amount_base'> & {
   id: string;
   account_id: string;
   kind: TxnKind;
   amount: number;
   currency: string;
-  amount_base: number;
+  /** In the main currency. Null while there is no exchange rate for it (rates arrive in M6): it can't be added up. */
+  amount_base: number | null;
   fee: number;
   occurred_at: string;
   status: TxnStatus;
   source: TxnSource;
 };
-/** An account as stored locally (`id` is always set). */
-export type Acct = Account & { id: string };
+/** An account as saved. Its balance isn't: it is worked out from the transactions. */
+export type SavedAcct = Omit<Account, 'balance' | 'balance_base'> & { id: string };
+export type Acct = SavedAcct & {
+  balance: number;
+  /** In the main currency. Null while there is no exchange rate for it, and then it isn't in the total. */
+  balance_base: number | null;
+};
+
+/** The Home total, and how many accounts are in it. */
+export interface AccountsTotal {
+  amount: number;
+  currency: string;
+  counted: number;
+  /** Accounts that should count but are in a currency with no exchange rate. */
+  left_out: number;
+}
 
 /** Fields a person can set on an income or expense. */
 export interface TransactionDraft {
@@ -58,7 +65,7 @@ export interface TransactionDraft {
 /** What a provider message adds to the transaction saved from it (US-09). */
 export interface MessageCapture {
   source: 'paste' | 'shortcut' | 'sms';
-  /** Kept in `raw_messages` on this phone only; never on the synced row. */
+  /** Kept in `raw_messages` on this phone only; never on the transaction itself. */
   text: string;
   source_hash: string;
   reference?: string;
@@ -112,9 +119,9 @@ export interface TransactionFilter {
 export interface TransactionItem {
   txn: Txn;
   category: Category | null;
-  account: Acct | null;
+  account: SavedAcct | null;
   /** Set for transfers: the two legs. */
-  transfer: { out: Txn; in: Txn; from: Acct | null; to: Acct | null } | null;
+  transfer: { out: Txn; in: Txn; from: SavedAcct | null; to: SavedAcct | null } | null;
 }
 
 export class ValidationError extends Error {
@@ -134,38 +141,55 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
   const tz = () => opts.timeZone?.() ?? 'Africa/Kigali';
   const base = () => opts.baseCurrency?.() ?? 'RWF';
 
+  /** An amount in the main currency, or null when it is in another one. */
+  const inBase = (amount: number, currency: string | undefined) => (currency === base() ? amount : null);
+
   // ------------------------------------------------------------------ accounts
+  /** Opening balance plus the confirmed transactions, with the rules of `balanceEffect` (docs/05 §4). */
+  async function withBalances(where: string, params: readonly SqlValue[] = []): Promise<Acct[]> {
+    const rows = await store.read<{ json: string; moved: number }>(
+      `SELECT a.json, COALESCE(SUM(CASE t.kind
+           WHEN 'in' THEN json_extract(t.json, '$.amount')
+           ELSE -(json_extract(t.json, '$.amount') + COALESCE(json_extract(t.json, '$.fee'), 0))
+         END), 0) AS moved
+       FROM accounts a
+       LEFT JOIN transactions t ON t.account_id = a.id AND t.deleted_at IS NULL AND t.status != 'pending_review'
+         AND t.split_parent_id IS NULL
+       WHERE a.deleted_at IS NULL AND ${where}
+       GROUP BY a.id ORDER BY a.sort_order, a.rowid`,
+      params,
+    );
+    return rows.map((r) => {
+      const a = parse<SavedAcct>(r.json);
+      const balance = (a.opening_balance ?? 0) + r.moved;
+      return { ...a, balance, balance_base: inBase(balance, a.currency) };
+    });
+  }
+
   const accounts = {
-    /** Accounts with their balance: the last synced balance plus local changes not synced yet. */
     async list(): Promise<Acct[]> {
-      const [rows, pending] = await Promise.all([
-        store.read<{ json: string }>('SELECT json FROM accounts WHERE deleted_at IS NULL ORDER BY sort_order, rowid'),
-        store.pendingEffects(),
-      ]);
-      return rows
-        .map((r) => parse<Acct>(r.json))
-        .filter((a) => !a.archived)
-        .map((a) => withPending(a, pending));
+      return (await withBalances('1 = 1')).filter((a) => !a.archived);
     },
 
-    async get(id: string) {
-      const a = await store.getRow<Acct & StoredRow>('accounts', id);
-      return live(a) ? withPending(a, await store.pendingEffects()) : null;
+    async get(id: string): Promise<Acct | null> {
+      return (await withBalances('a.id = ?', [id]))[0] ?? null;
     },
 
-    /** The Home total: accounts included in the total, in the base currency. */
-    async total() {
-      const list = await accounts.list();
+    /** The Home total: accounts included in the total, in the main currency. */
+    async total(): Promise<AccountsTotal> {
+      const included = (await accounts.list()).filter((a) => a.include_in_total !== false);
+      const known = included.flatMap((a) => (a.balance_base === null ? [] : [a.balance_base]));
       return {
-        amount: list.filter((a) => a.include_in_total !== false).reduce((s, a) => s + (a.balance_base ?? 0), 0),
+        amount: known.reduce((sum, b) => sum + b, 0),
         currency: base(),
+        counted: known.length,
+        left_out: included.length - known.length,
       };
     },
 
     async create(input: AccountInput & { id?: string; name: string; type: Acct['type']; currency: string }) {
       const now = store.now();
       const id = input.id ?? newId();
-      const opening = input.opening_balance ?? 0;
       const existing = await accounts.list();
       const row = {
         include_in_total: true,
@@ -176,44 +200,30 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         ...input,
         id,
         name: input.name.trim(),
-        opening_balance: opening,
-        // Until the server answers, the balance is the opening balance.
-        balance: opening,
-        balance_base: input.currency === base() ? opening : 0,
+        opening_balance: input.opening_balance ?? 0,
         last_reported_balance: null,
         created_at: now,
         updated_at: now,
         deleted_at: null,
-        version: 0,
-        client_updated_at: now,
-      } as Acct & StoredRow;
-      await store.write(async () => {
-        await store.putRow('accounts', row);
-        await store.enqueue('accounts', 'upsert', row, {}, true);
-      });
-      return row as Acct;
+        version: 1,
+      };
+      await store.write(() => store.putRow('accounts', row));
+      return (await accounts.get(id))!;
     },
 
     async update(id: string, patch: AccountInput) {
-      return store.write(async () => {
-        const current = await store.getRow<Acct & StoredRow>('accounts', id);
+      await store.write(async () => {
+        const current = await store.getRow<SavedAcct & StoredRow>('accounts', id);
         if (!live(current)) throw new ValidationError('This account was deleted');
-        const now = store.now();
-        const next = { ...current, ...patch, id, updated_at: now, client_updated_at: now };
-        const delta = (next.opening_balance ?? 0) - (current.opening_balance ?? 0);
-        await store.putRow('accounts', next);
-        await store.enqueue('accounts', 'upsert', next, delta ? { [id]: delta } : {});
-        return next as Acct;
+        await saveAccount({ ...current, ...patch, id });
       });
+      return (await accounts.get(id))!;
     },
   };
 
-  function withPending(a: Acct, pending: BalanceEffect): Acct {
-    const d = pending[a.id ?? ''] ?? 0;
-    if (!d) return a;
-    // Other currencies get their base value from the server's rate once synced.
-    return { ...a, balance: a.balance + d, balance_base: a.balance_base + (a.currency === base() ? d : 0) };
-  }
+  /** Writes a changed account. Must run inside `store.write`. */
+  const saveAccount = (a: SavedAcct & StoredRow) =>
+    store.putRow('accounts', { ...a, updated_at: store.now(), version: (a.version ?? 0) + 1 });
 
   // ------------------------------------------------------------------ categories
   const categories = {
@@ -228,8 +238,18 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
   };
 
   // ------------------------------------------------------------------ transactions
+  const readTxn = (json: string): Txn & StoredRow => {
+    const t = parse<Txn & StoredRow>(json);
+    return { ...t, amount_base: inBase(t.amount, t.currency) };
+  };
+
+  async function getTxn(id: string) {
+    const [r] = await store.read<{ json: string }>('SELECT json FROM transactions WHERE id = ?', [id]);
+    return r ? readTxn(r.json) : null;
+  }
+
   async function accountOrThrow(id: string) {
-    const a = await store.getRow<Acct & StoredRow>('accounts', id);
+    const a = await store.getRow<SavedAcct & StoredRow>('accounts', id);
     if (!live(a)) throw new ValidationError('Choose an account', 'account_id');
     return a;
   }
@@ -238,19 +258,14 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     if (!Number.isInteger(amount) || amount < 1) throw new ValidationError('Enter an amount', field);
   }
 
-  /** Writes a row and queues it, with the balance effect of the change. Must run inside `store.write`. */
-  async function save(before: Txn | null, after: Txn, isNew = false) {
-    const row = after as Txn & StoredRow;
-    await store.putRow('transactions', row);
-    await store.enqueue('transactions', 'upsert', row, effectOfChange(before, after), isNew);
+  /** Writes a transaction, new or changed. Must run inside `store.write`. */
+  async function save(t: Txn): Promise<Txn> {
+    const row = { ...t, updated_at: store.now(), version: (t.version ?? 0) + 1 };
+    await store.putRow('transactions', row as Txn & StoredRow);
+    return row;
   }
 
-  async function remove(before: Txn & StoredRow) {
-    const now = store.now();
-    const gone = { ...before, deleted_at: now, updated_at: now, client_updated_at: now } as Txn & StoredRow;
-    await store.putRow('transactions', gone);
-    await store.enqueue('transactions', 'delete', gone, effectOfChange(before, null));
-  }
+  const remove = (t: Txn) => save({ ...t, deleted_at: store.now() });
 
   async function newRow(d: TransactionDraft, extra: Partial<Txn> = {}): Promise<Txn> {
     const account = await accountOrThrow(d.account_id);
@@ -262,8 +277,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       kind: d.kind,
       amount: d.amount,
       currency: account.currency ?? base(),
-      // The server converts other currencies at the day's rate; until then the amount stands in.
-      amount_base: d.amount,
+      amount_base: inBase(d.amount, account.currency ?? base()),
       fee: d.fee ?? 0,
       occurred_at: d.occurred_at,
       status: d.status ?? 'confirmed',
@@ -278,7 +292,6 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       updated_at: now,
       deleted_at: null,
       version: 0,
-      client_updated_at: now,
       ...extra,
     };
   }
@@ -309,7 +322,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
    */
   async function keepBalances(added: readonly Txn[]) {
     for (const id of new Set(added.map((t) => t.account_id))) {
-      const account = await store.getRow<Acct & StoredRow>('accounts', id);
+      const account = await store.getRow<SavedAcct & StoredRow>('accounts', id);
       if (!account?.opening_date) continue;
       const createdAt = account.created_at;
       const since =
@@ -317,17 +330,8 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
           ? Date.parse(createdAt)
           : Date.parse(startOfDay(account.opening_date, tz()));
       const older = added.filter((t) => t.account_id === id && Date.parse(t.occurred_at) < since);
-      const change = older.reduce((sum, t) => sum + (effectOfChange(null, t)[id] ?? 0), 0);
-      if (!change) continue;
-      const now = store.now();
-      const next = {
-        ...account,
-        opening_balance: (account.opening_balance ?? 0) - change,
-        updated_at: now,
-        client_updated_at: now,
-      };
-      await store.putRow('accounts', next);
-      await store.enqueue('accounts', 'upsert', next, { [id]: -change });
+      const change = older.reduce((sum, t) => sum + (balanceEffect(t)[id] ?? 0), 0);
+      if (change) await saveAccount({ ...account, opening_balance: (account.opening_balance ?? 0) - change });
     }
   }
 
@@ -339,7 +343,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       counterparty_text: t.counterparty_text,
       other_phone: parsed?.other_phone,
       other_account: parsed?.other_account,
-      account: (await store.getRow<Acct & StoredRow>('accounts', t.account_id)) ?? {},
+      account: (await store.getRow<SavedAcct & StoredRow>('accounts', t.account_id)) ?? {},
     };
     return side;
   }
@@ -366,7 +370,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     const side = await transferSide(t, text);
     const found: Txn[] = [];
     for (const r of rows) {
-      const other = parse<Txn>(r.json);
+      const other = readTxn(r.json);
       if (other.amount !== t.amount || other.currency !== t.currency || other.has_parts) continue;
       const otherSide = await transferSide(other, r.text ?? undefined);
       if (t.kind === 'out' ? sameTransfer(side, otherSide) : sameTransfer(otherSide, side)) found.push(other);
@@ -380,18 +384,10 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     if (t.transfer_group_id || t.has_parts || t.status !== 'confirmed') return t;
     const other = await otherLeg(t, text);
     if (!other) return t;
-    const now = store.now();
-    const linked = {
-      transfer_group_id: newId(),
-      // Transfers have no category.
-      category_id: null,
-      updated_at: now,
-      client_updated_at: now,
-    };
-    await save(other, { ...other, ...linked });
-    const after = { ...t, ...linked };
-    await save(t, after);
-    return after;
+    // Transfers have no category.
+    const linked = { transfer_group_id: newId(), category_id: null };
+    await save({ ...other, ...linked });
+    return save({ ...t, ...linked });
   }
 
   async function itemsFor(rows: Txn[]): Promise<TransactionItem[]> {
@@ -412,7 +408,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         `SELECT json FROM transactions WHERE deleted_at IS NULL AND transfer_group_id IN (${missing.map(() => '?').join(',')})`,
         missing,
       );
-      for (const t of extra.map((r) => parse<Txn>(r.json))) {
+      for (const t of extra.map((r) => readTxn(r.json))) {
         const legs = groups.get(t.transfer_group_id!)!;
         if (!legs.some((l) => l.id === t.id)) legs.push(t);
       }
@@ -510,7 +506,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
          WHERE ${sql} ORDER BY t.occurred_at DESC, t.rowid DESC LIMIT ?`,
         [...params, f.limit ?? 1000],
       );
-      return itemsFor(rows.map((r) => parse<Txn>(r.json)));
+      return itemsFor(rows.map((r) => readTxn(r.json)));
     },
 
     /** Income and spending for the filter (transfers and pending items excluded; split parts used). */
@@ -521,14 +517,14 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         `SELECT t.json FROM transactions t LEFT JOIN categories c ON c.id = t.category_id WHERE ${sql}`,
         params,
       );
-      const list = rows.map((r) => parse<Txn>(r.json));
+      const list = rows.map((r) => readTxn(r.json));
       const shown = list.filter((t) => !t.split_parent_id);
       const groups = new Set(shown.map((t) => t.transfer_group_id).filter(Boolean));
       return { ...totals(list), count: shown.filter((t) => !t.transfer_group_id).length + groups.size };
     },
 
     async get(id: string) {
-      const t = await store.getRow<Txn & StoredRow>('transactions', id);
+      const t = await getTxn(id);
       if (!live(t)) return null;
       const [item] = await itemsFor([t]);
       const parts = t.has_parts
@@ -538,7 +534,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
                 'SELECT json FROM transactions WHERE split_parent_id = ? AND deleted_at IS NULL ORDER BY rowid',
                 [id],
               )
-            ).map((r) => parse<Txn>(r.json)),
+            ).map((r) => readTxn(r.json)),
           )
         : [];
       return { ...item!, parts };
@@ -546,17 +542,16 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
 
     async create(d: TransactionDraft) {
       const row = await newRow(d);
-      await store.write(() => save(null, row, true));
-      return row;
+      return store.write(() => save(row));
     },
 
     /** Saves a transaction read from a message, and keeps the message text on this phone. */
     async createFromMessage(d: TransactionDraft, message: MessageCapture) {
       const row = await newRow(d, capturedFields(message));
       return store.write(async () => {
-        await save(null, row, true);
+        const saved = await save(row);
         await saveText(row.id, message.text);
-        return linkOtherLeg(row, message.text);
+        return linkOtherLeg(saved, message.text);
       });
     },
 
@@ -572,13 +567,11 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
           'SELECT json FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL',
           [groupId],
         );
-        const now = store.now();
-        for (const t of legs.map((r) => parse<Txn>(r.json)))
-          await save(t, { ...t, transfer_group_id: null, updated_at: now, client_updated_at: now });
+        for (const t of legs.map((r) => readTxn(r.json))) await save({ ...t, transfer_group_id: null });
       });
     },
 
-    /** The saved transaction most like this one, if any (US-12). Checked before saving; the server checks again. */
+    /** The saved transaction most like this one, if any (US-12). Checked before saving. */
     async findSimilar(
       d: Pick<TransactionDraft, 'account_id' | 'kind' | 'amount' | 'occurred_at' | 'counterparty_text'>,
       message: Pick<MessageCapture, 'source_hash' | 'reference'>,
@@ -599,7 +592,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       );
       const match = bestDuplicate(
         { ...d, reference: message.reference, source_hash: message.source_hash },
-        rows.map((r) => parse<Txn>(r.json)),
+        rows.map((r) => readTxn(r.json)),
         tz(),
       );
       if (!match) return null;
@@ -625,7 +618,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
             new Date(times.reduce((a, b) => Math.max(a, b)) + twoDays).toISOString(),
           ],
         )
-      ).map((r) => parse<Txn>(r.json));
+      ).map((r) => readTxn(r.json));
       const taken = new Set<string>();
       const states: ImportState[] = rows.map(() => 'new');
       // Certain matches first, so a weaker one never takes the transaction another row belongs to.
@@ -670,7 +663,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
           ),
       );
       await store.write(async () => {
-        for (const row of drafts) await save(null, row, true);
+        for (const row of drafts) await save(row);
         await keepBalances(drafts);
       });
       return drafts;
@@ -681,9 +674,9 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       const rows = await Promise.all(items.map((i) => newRow(i.draft, capturedFields(i.message))));
       await store.write(async () => {
         for (const [i, row] of rows.entries()) {
-          await save(null, row, true);
+          const saved = await save(row);
           await saveText(row.id, items[i]!.message.text);
-          await linkOtherLeg(row, items[i]!.message.text);
+          await linkOtherLeg(saved, items[i]!.message.text);
         }
         await keepBalances(rows);
       });
@@ -702,7 +695,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     /** Merges a message into a saved transaction instead of adding a second one: fills its gaps, changes nothing else. */
     async mergeMessage(id: string, d: TransactionDraft, message: MessageCapture) {
       return store.write(async () => {
-        const before = await store.getRow<Txn & StoredRow>('transactions', id);
+        const before = await getTxn(id);
         if (!live(before)) throw new ValidationError('This transaction was deleted');
         const incoming = await newRow(d, {
           ...capturedFields(message),
@@ -715,10 +708,8 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
           incoming.fee = 0;
           incoming.balance_after = null;
         }
-        const now = store.now();
-        const { kept } = mergeDuplicate(before as MergeRow, incoming as MergeRow, now);
-        const after = { ...(kept as unknown as Txn), updated_at: now, client_updated_at: now };
-        await save(before, after);
+        const { kept } = mergeDuplicate(before as MergeRow, incoming as MergeRow, store.now());
+        const after = await save(kept as unknown as Txn);
         await saveText(id, message.text);
         return linkOtherLeg(after, message.text);
       });
@@ -735,38 +726,26 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
 
     async update(id: string, patch: Partial<TransactionDraft>) {
       return store.write(async () => {
-        const before = await store.getRow<Txn & StoredRow>('transactions', id);
+        const before = await getTxn(id);
         if (!live(before)) throw new ValidationError('This transaction was deleted');
         if (before.transfer_group_id) throw new ValidationError('Edit the transfer instead');
         if (patch.amount !== undefined) checkAmount(patch.amount);
         const account = patch.account_id ? await accountOrThrow(patch.account_id) : null;
-        const now = store.now();
-        const after: Txn = {
+        const after = await save({
           ...before,
           ...patch,
           ...(account ? { currency: account.currency } : {}),
-          ...(patch.amount !== undefined ? { amount_base: patch.amount } : {}),
           counterparty_text: (patch.counterparty_text ?? before.counterparty_text)?.trim() || undefined,
           note: (patch.note ?? before.note)?.trim() || undefined,
-          updated_at: now,
-          client_updated_at: now,
-        };
-        await save(before, after);
+        });
         // Parts follow their parent's account, direction and status.
         if (before.has_parts) {
           const parts = await store.read<{ json: string }>(
             'SELECT json FROM transactions WHERE split_parent_id = ? AND deleted_at IS NULL',
             [id],
           );
-          for (const p of parts.map((r) => parse<Txn>(r.json))) {
-            await save(p, {
-              ...p,
-              account_id: after.account_id,
-              kind: after.kind,
-              status: after.status,
-              updated_at: now,
-              client_updated_at: now,
-            });
+          for (const p of parts.map((r) => readTxn(r.json))) {
+            await save({ ...p, account_id: after.account_id, kind: after.kind, status: after.status });
           }
         }
         return after;
@@ -782,7 +761,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
      */
     async remove(id: string): Promise<Txn[]> {
       return store.write(async () => {
-        const t = await store.getRow<Txn & StoredRow>('transactions', id);
+        const t = await getTxn(id);
         if (!live(t)) return [];
         const related = (
           await store.read<{ json: string }>(
@@ -790,28 +769,20 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
              ((transfer_group_id IS NOT NULL AND transfer_group_id = ?) OR split_parent_id = ?)`,
             [id, t.transfer_group_id ?? null, id],
           )
-        ).map((r) => parse<Txn & StoredRow>(r.json));
+        ).map((r) => readTxn(r.json));
         for (const r of related) await remove(r);
         await remove(t);
         return [t, ...related];
       });
     },
 
-    /**
-     * Undo for `remove`: puts the rows back. A delete still in the outbox merges with this upsert, so the
-     * net balance effect is 0; a row deleted before it ever synced is queued as new again.
-     */
+    /** Undo for `remove`: puts the rows back as they were. */
     async restore(snapshot: readonly Txn[]) {
       await store.write(async () => {
-        const now = store.now();
         for (const s of snapshot) {
-          const current = await store.getRow<Txn & StoredRow>('transactions', s.id);
+          const current = await getTxn(s.id);
           if (current && !current.deleted_at) continue;
-          await save(
-            null,
-            { ...s, version: current?.version ?? s.version, deleted_at: null, updated_at: now, client_updated_at: now },
-            !current,
-          );
+          await save({ ...s, version: current?.version ?? s.version, deleted_at: null });
         }
       });
     },
@@ -832,11 +803,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         { account_id: to.id!, kind: 'in', amount: received, occurred_at: d.occurred_at, note: d.note },
         { transfer_group_id: group, counterparty_text: from.name },
       );
-      await store.write(async () => {
-        await save(null, out, true);
-        await save(null, inn, true);
-      });
-      return { group, out, in: inn };
+      return store.write(async () => ({ group, out: await save(out), in: await save(inn) }));
     },
 
     /** Edits both legs together (doc 05 §4: legs are never edited one at a time). */
@@ -850,37 +817,29 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
             'SELECT json FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL',
             [groupId],
           )
-        ).map((r) => parse<Txn & StoredRow>(r.json));
+        ).map((r) => readTxn(r.json));
         const out = legs.find((l) => l.kind === 'out');
         const inn = legs.find((l) => l.kind === 'in');
         if (!out || !inn) throw new ValidationError('This transfer was deleted');
         const [from, to] = await Promise.all([accountOrThrow(d.from_account_id), accountOrThrow(d.to_account_id)]);
         const received = from.currency === to.currency ? d.amount : (d.received_amount ?? 0);
         checkAmount(received, 'received_amount');
-        const now = store.now();
-        const common = {
-          occurred_at: d.occurred_at,
-          note: d.note?.trim() || undefined,
-          updated_at: now,
-          client_updated_at: now,
-        };
-        await save(out, {
+        const common = { occurred_at: d.occurred_at, note: d.note?.trim() || undefined };
+        await save({
           ...out,
           ...common,
           account_id: from.id!,
           currency: from.currency ?? base(),
           amount: d.amount,
-          amount_base: d.amount,
           fee: d.fee ?? 0,
           counterparty_text: to.name,
         });
-        await save(inn, {
+        await save({
           ...inn,
           ...common,
           account_id: to.id!,
           currency: to.currency ?? base(),
           amount: received,
-          amount_base: received,
           counterparty_text: from.name,
         });
       });
@@ -889,7 +848,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     /** Splits across categories. The parent keeps the balance; totals use the parts. Replaces earlier parts. */
     async split(id: string, parts: readonly SplitPart[]) {
       return store.write(async () => {
-        const parent = await store.getRow<Txn & StoredRow>('transactions', id);
+        const parent = await getTxn(id);
         if (!live(parent)) throw new ValidationError('This transaction was deleted');
         if (parent.transfer_group_id) throw new ValidationError("Transfers can't be split");
         const problem = splitProblem(
@@ -903,7 +862,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
           'SELECT json FROM transactions WHERE split_parent_id = ? AND deleted_at IS NULL',
           [id],
         );
-        for (const r of old) await remove(parse<Txn & StoredRow>(r.json));
+        for (const r of old) await remove(readTxn(r.json));
 
         const now = store.now();
         const created: Txn[] = [];
@@ -912,7 +871,6 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
             ...parent,
             id: newId(),
             amount: p.amount,
-            amount_base: p.amount,
             fee: 0,
             category_id: p.category_id,
             note: p.note?.trim() || undefined,
@@ -922,12 +880,10 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
             updated_at: now,
             deleted_at: null,
             version: 0,
-            client_updated_at: now,
           };
-          await save(null, part, true);
-          created.push(part);
+          created.push(await save(part));
         }
-        await save(parent, { ...parent, has_parts: true, updated_at: now, client_updated_at: now });
+        await save({ ...parent, has_parts: true });
         return created;
       });
     },

@@ -12,7 +12,7 @@ import type {
   TxnStatus,
 } from '../../db/repositories';
 import { dayKey, periodRange, type Period } from '../../lib/ledger';
-import { useLocalMutation, useLocalQuery } from '../sync/useLocalQuery';
+import { useLocalMutation, useLocalQuery } from '../ledger/useLocalQuery';
 
 export type Direction = 'in' | 'out' | 'transfer';
 

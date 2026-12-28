@@ -40,6 +40,14 @@ export const CURRENCIES: SelectOption<string>[] = [
   { value: 'GBP', label: 'GBP', detail: 'British pound' },
 ];
 
+/** Why the total is lower than someone may expect, or null when every account is in it. */
+export const leftOutText = (count: number) =>
+  count === 0
+    ? null
+    : count === 1
+      ? "1 account in another currency isn't included"
+      : `${count} accounts in other currencies aren't included`;
+
 /** Tile for an account row: initials for known providers, otherwise the type icon. */
 export function accountTile(a: { provider?: Provider | null; type?: AccountType }) {
   const initials = a.provider ? PROVIDERS[a.provider]?.initials : '';

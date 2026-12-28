@@ -4,7 +4,7 @@ import { localStore, repos } from '../../config/data';
 import { inExpoGo } from '../../platform/db';
 import { useTheme } from '../../theme';
 import { Button, Card, Text, Tile } from '../../ui';
-import { useLocalQuery } from '../sync/useLocalQuery';
+import { useLocalQuery } from '../ledger/useLocalQuery';
 
 const DISMISSED = 'shortcut_offer_dismissed';
 const dismiss = () => localStore.write(() => localStore.setMeta(DISMISSED, '1'));

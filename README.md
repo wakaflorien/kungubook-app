@@ -4,7 +4,7 @@
 
 KunguBook is a personal finance app for Rwanda (RWF by default, other currencies allowed). This repo is the app for iPhone and Android, built with Expo SDK 58, Expo Router and strict TypeScript.
 
-The app talks to the standalone KunguBook API, which lives in its own repo. Until that API exists, the app runs against a **Prism mock** of the contract.
+The ledger lives only on the phone: accounts, payments and balances are saved and worked out in an encrypted database, with no server. Signing in, the name and the main currency still come from the KunguBook API, which is a **mock** for now. That changes next (`../docs/07-remaining-tasks.md`, step 3).
 
 ```
 my-finance/                  parent folder (not a repo)
@@ -20,7 +20,7 @@ my-finance/                  parent folder (not a repo)
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **M0 · Foundations**                | Done. Tab shell and + sheet, UI kit, theme, API client, mocks and CI are in. Home shows the accounts total from the mock. Checked on the iOS simulator.                                                                                                             |
 | **M1 · Auth, onboarding, accounts** | Done against the mock. Sign-up/in (email, Apple, Google code paths), password reset, onboarding steps 2–6, PIN + biometrics, auto-lock, encrypted cache, device registration, accounts list/detail/add/edit. Checked on the iOS simulator and the Android emulator. |
-| **M2 · Transactions & sync**        | Done against the mock. Local-first SQLite with an offline queue and `/sync` push/pull, Activity (search, filters, day groups), quick add (expense, income, transfer), detail, split, delete, Home recent list and offline banner. Two-phone check on iOS + Android. |
+| **M2 · Transactions & sync**        | Done, on the phone only. SQLite ledger, Activity (search, filters, day groups), quick add (expense, income, transfer), detail, split, delete, Home recent list.                                                                                                     |
 | M2–M8                               | See `../docs/06-implementation-plan.md`                                                                                                                                                                                                                             |
 
 ## Prerequisites
@@ -38,7 +38,7 @@ pnpm ios           # terminal 2: or `pnpm start`, then press i / a
 ```
 
 The app opens on Welcome. **Create account** runs the full onboarding (4 steps); **I already have an account** signs in.
-The seeded demo user is `keza@example.com` / `kungubook-demo` (fictional, mock only); Home then shows **RWF 3,480,000** from `GET /accounts`.
+The seeded demo user is `keza@example.com` / `kungubook-demo` (fictional, mock only). Signing in no longer downloads her accounts, because the ledger isn't on the server.
 
 ### The mock API
 
@@ -63,22 +63,22 @@ Start `pnpm mock`, then send any request. You don't need to sign in first: `acce
 
 The collection is generated from `src/api/openapi.yaml`; don't edit the file by hand. When the backend publishes its spec, run `pnpm api:sync` and then `pnpm api:insomnia`, and re-import the file: it replaces this collection. Edits you make inside Insomnia are lost when you re-import.
 
-## Offline data and sync (M2)
+## The ledger on the phone
 
-Screens read and write the local database (`src/db`), never the API directly, so everything works offline (TRD §4).
+Screens read and write the local database (`src/db`) through the repositories, never the API. This is the only copy of the ledger.
 
-- **Local store**: synced rows (accounts, categories, transactions) plus an **outbox** of local changes, in the encrypted SQLite file. Repositories apply the ledger rules in `src/lib/ledger`: transfers are two legs that move balances but never income or spending; split parts replace their parent in totals; items in Review count nowhere.
-- **Balances** shown = the last synced balance + the effect of local changes that haven't synced yet, so Home updates the moment you save, even offline.
-- **Sync** (`src/db/sync.ts`): push the outbox to `POST /sync/push` in batches of 500, then pull `GET /sync/pull?since=<cursor>` until `has_more` is false. Last write wins on the server (by `client_updated_at`); the losing copy goes to `sync_conflicts`. Refused changes stay on the phone, with a "couldn't sync" banner and Retry.
-- **When it runs**: 2 s after a local save, when the app opens or returns to the foreground, as soon as the connection comes back, and every 3 s while the app is open (`POLL_MS` in `src/config/data.ts`), which is how a change from another phone shows within 5 s. A silent push from the API (M5) can replace most of the polling.
-- **The mock** keeps a change log and implements both sync endpoints with the same rules (`mocks/sync.ts`); deleting one leg of a transfer deletes both.
+- **Balances** are worked out on every read: the opening balance plus the confirmed transactions, with the rules in `src/lib/ledger`. Transfers are two legs that move balances but never income or spending; split parts replace their parent in totals; items in Review count nowhere.
+- **Other currencies** are left out of the total, income and spending while there are no exchange rates (M6). The app says when an account is left out.
+- **Categories**: a new book starts with the 20 in `src/db/categories.ts`.
+- **Upgrades** are numbered steps in `src/db/driver.ts`, each in one transaction: if one fails, the ledger stays as it was. Step 3 converts a book from the version that synced. Every account keeps the balance it showed, including changes that hadn't been sent.
+- Nothing syncs. The mock still has its sync endpoints until the server's copy of the ledger is removed (step 7 of `../docs/07-remaining-tasks.md`).
 
 ## Security model (M1)
 
-- **Tokens** live in the Keychain / Keystore (`expo-secure-store`, this device only). Every request carries the bearer token; on `401 token_expired` the client refreshes once (refresh tokens rotate) and retries; if the refresh is refused the app signs out and wipes local data.
+- **Tokens** live in the Keychain / Keystore (`expo-secure-store`, this device only). Every request carries the bearer token; on `401 token_expired` the client refreshes once (refresh tokens rotate) and retries; if the refresh is refused the app forgets the tokens and keeps the ledger.
 - **PIN**: 4 digits, stored only as a salted, iterated SHA-256 hash (native digest, ~0.6–0.8 s to set or check in debug builds) in secure storage. 5 wrong PINs → 30 s wait; 10 → the account password is required (Forgot PIN). Biometrics (Face ID / fingerprint) can unlock instead.
 - **Auto-lock** after 1 minute in the background and on every cold start; the app-switcher snapshot is covered on iPhone and left out by the system on Android (`plugins/withHiddenRecentsPreview.js`). On Android 12 and older that also blocks screenshots in the app.
-- **Local cache**: SQLite encrypted with SQLCipher, key in secure storage. Signing out deletes the database, its key, the PIN and the tokens.
+- **Local cache**: SQLite encrypted with SQLCipher, key in secure storage. _Erase this book_ (Home › account button) deletes the database, its key, the PIN and the tokens.
 
 ## Scripts
 
@@ -124,12 +124,12 @@ src/theme/          generated tokens + ThemeProvider/useTheme(); brandMark.ts/.j
 assets/             app icon (app.icon for iOS, android-icon-*), splash, notification icon and favicon. Generated by
                     `pnpm brand` from design/brand; in screens use <Logo> or <LogoTile> from src/ui
 src/lib/            pure TS, unit-tested: money, ledger (balances, totals, days), auth, security (PIN lock, auto-lock), id
-src/db/             local-first data: SQLite schema + migrations, outbox, repositories, sync engine (tests run on node:sqlite)
+src/db/             local-first data: SQLite schema + upgrades, default categories, repositories (tests run on node:sqlite)
 src/api/            spec copy, generated types, openapi-fetch wrapper (auth, refresh, X-App-Version, errors, 426)
 src/platform/       native adapters: secure store, biometrics, encrypted SQLite cache, push, Apple/Google sign-in
 src/state/          session state machine (signedOut → onboarding → locked ⇄ ready)
-src/config/         env (APP_ENV → base URL), the app's services (API client, auth, PIN lock) and data (store, sync)
-src/features/       screens' building blocks and hooks: accounts, transactions, sync, auth, me, security
+src/config/         env (APP_ENV → base URL), the app's services (API client, auth, PIN lock) and data (the ledger)
+src/features/       screens' building blocks and hooks: accounts, transactions, ledger, auth, me, security
 mocks/              seed (Keza Uwase) + stateful MSW handlers and sync (tests and `pnpm mock`)
 scripts/            api-sync, insomnia, tokens, mock-server
 api-collections/    local Insomnia collection from pnpm api:insomnia (git-ignored)
@@ -182,6 +182,6 @@ These need your accounts or a real device, so they weren't done here:
 
 ## Troubleshooting
 
-- **"Couldn't load your balances" / "Can't reach KunguBook"**: the mock isn't running, or the phone can't reach it. Start it with `pnpm mock`. On a physical iPhone, keep it on the same Wi-Fi as the Mac and allow **Settings › Expo Go › Local Network**; then reload the app.
+- **"Can't reach KunguBook"**: the mock isn't running, or the phone can't reach it. Start it with `pnpm mock`. On a physical iPhone, keep it on the same Wi-Fi as the Mac and allow **Settings › Expo Go › Local Network**; then reload the app.
 - **Android emulator can't reach the mock**: the app already rewrites `localhost` to `10.0.2.2` on Android. Check that port 4010 is free.
 - **Generated types look stale**: run `pnpm api:sync`, then `pnpm typecheck`.

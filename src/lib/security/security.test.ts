@@ -148,9 +148,9 @@ describe('auto-lock', () => {
   });
 
   it('picks the cold-start screen from what is stored', () => {
-    expect(initialStatus({ hasTokens: false, onboarded: true, hasPin: true })).toBe('signedOut');
-    expect(initialStatus({ hasTokens: true, onboarded: false, hasPin: false })).toBe('onboarding');
-    expect(initialStatus({ hasTokens: true, onboarded: true, hasPin: false })).toBe('onboarding');
-    expect(initialStatus({ hasTokens: true, onboarded: true, hasPin: true })).toBe('locked');
+    expect(initialStatus({ started: false, onboarded: true, hasPin: true })).toBe('signedOut');
+    expect(initialStatus({ started: true, onboarded: false, hasPin: false })).toBe('onboarding');
+    expect(initialStatus({ started: true, onboarded: true, hasPin: false })).toBe('onboarding');
+    expect(initialStatus({ started: true, onboarded: true, hasPin: true })).toBe('locked');
   });
 });

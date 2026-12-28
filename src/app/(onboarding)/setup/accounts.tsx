@@ -1,7 +1,6 @@
 import { useRouter } from 'expo-router';
 import { Fragment, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
-import type { Account } from '../../../api';
 import {
   PROVIDERS,
   accountSubtitle,
@@ -105,7 +104,7 @@ export default function Accounts() {
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const created: Account[] = existing.data?.data ?? [];
+  const created = existing.data?.data ?? [];
   // A place already in the book leaves the list, also after the app was closed halfway. A second one is "Add another".
   const inBook = (r: QuickRow) =>
     created.some((a) => (r.type === 'bank' ? a.type === 'bank' : a.provider === r.provider));

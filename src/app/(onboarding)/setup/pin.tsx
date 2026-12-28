@@ -5,7 +5,7 @@ import { useSession } from '../../../state/session';
 
 /** Screen 26 · Lock your book (step 4 of 4). After a sign-in on a new phone, the only step. */
 export default function SetupPin() {
-  const { mode, profile, finishWithPin, signOut } = useSession();
+  const { mode, profile, finishWithPin, eraseBook } = useSession();
   const returning = mode === 'returning';
   const wayBack = isQuietBook(profile?.email)
     ? "Pick one you'll remember, because this test build can't reset it."
@@ -22,7 +22,7 @@ export default function SetupPin() {
           ? () =>
               Alert.alert('Cancel sign-in?', 'You need a PIN to use KunguBook on this phone.', [
                 { text: 'Keep going', style: 'cancel' },
-                { text: 'Sign out', style: 'destructive', onPress: () => void signOut() },
+                { text: 'Sign out', style: 'destructive', onPress: () => void eraseBook() },
               ])
           : undefined
       }

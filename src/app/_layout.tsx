@@ -30,7 +30,6 @@ import { queryClient } from '../config/api';
 import { ClosedCover } from '../features/first-run/ClosedCover';
 import { skipOpening, useOpeningPending } from '../features/first-run/opening';
 import { DatabaseProblemScreen } from '../features/security/DatabaseProblemScreen';
-import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
 import { useBalances } from '../state/balances';
 import { useSession, type OnboardingStep } from '../state/session';
@@ -162,7 +161,6 @@ function Navigator() {
   useEffect(() => {
     if (status !== 'ready') useBalances.getState().hide();
   }, [status]);
-  useSyncLoop(status === 'ready' || status === 'onboarding');
 
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(t.colors.bg);

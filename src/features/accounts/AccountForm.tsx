@@ -16,17 +16,17 @@ import {
   amountFromText,
   textFromAmount,
 } from '../../ui';
-import type { Account } from '../../api';
 import { ACCOUNT_TYPES, CURRENCIES, PROVIDERS, providerOptions, type AccountType, type Provider } from './meta';
+import type { Acct } from '../../db/repositories';
 import { useAccounts, useCreateAccount, useUpdateAccount } from './useAccounts';
 
 export interface AccountFormProps {
   /** Edit an existing account; otherwise create one. */
-  account?: Account;
+  account?: Acct;
   /** Prefill for a new account (the onboarding quick rows). */
   initialType?: AccountType;
   baseCurrency?: string;
-  onDone: (account: Account) => void;
+  onDone: (account: Acct) => void;
   onCancel: () => void;
 }
 

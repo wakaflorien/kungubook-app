@@ -25,7 +25,7 @@ const TEXT: Record<DatabaseProblem, { title: string; body: string }> = {
 export function DatabaseProblemScreen({ problem }: { problem: DatabaseProblem }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const { boot, signOut } = useSession();
+  const { boot, eraseBook } = useSession();
   const [busy, setBusy] = useState(false);
 
   const run = (work: () => Promise<void>) => {
@@ -37,7 +37,7 @@ export function DatabaseProblemScreen({ problem }: { problem: DatabaseProblem })
   const startAgain = () =>
     Alert.alert('Erase and start again?', "The records on this phone will be deleted. This can't be undone.", [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Erase', style: 'destructive', onPress: () => run(signOut) },
+      { text: 'Erase', style: 'destructive', onPress: () => run(eraseBook) },
     ]);
 
   return (

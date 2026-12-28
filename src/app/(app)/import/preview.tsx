@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { ScrollView } from 'react-native';
 import type { ImportState } from '../../../db/repositories';
 import { countRows, saveImport, useImport } from '../../../features/import/useImport';
-import { useLocalMutation } from '../../../features/sync/useLocalQuery';
+import { useLocalMutation } from '../../../features/ledger/useLocalQuery';
 import { dayLabel } from '../../../features/transactions/TransactionRow';
 import { dayKey } from '../../../lib/ledger';
 import { useTheme } from '../../../theme';

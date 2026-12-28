@@ -4,7 +4,7 @@ import { env } from '../../config/env';
 import { repos } from '../../config/data';
 import { useTheme } from '../../theme';
 import { Banner, Button, Card, FlowScreen, SectionHeader, Text } from '../../ui';
-import { useLocalQuery } from '../sync/useLocalQuery';
+import { useLocalQuery } from '../ledger/useLocalQuery';
 
 /** From iOS 27 an automation is part of its shortcut, so a shared one brings it along. */
 const IOS_27 = parseInt(String(Platform.Version), 10) >= 27;

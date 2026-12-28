@@ -11,7 +11,7 @@ import { Banner, Button, FlowScreen, Input, Text } from '../../ui';
 export default function ForgotPin() {
   const t = useTheme();
   const router = useRouter();
-  const { profile, signOut } = useSession();
+  const { profile, eraseBook } = useSession();
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | undefined>();
   const [failure, setFailure] = useState<string | null>(null);
@@ -42,11 +42,11 @@ export default function ForgotPin() {
 
   const forgotPasswordToo = () =>
     Alert.alert(
-      'Reset your password',
-      'To reset your password, sign out first. Your data is safe on KunguBook and comes back when you sign in again.',
+      'Erase this book?',
+      "This phone has the only copy of your book. Without the PIN or the password, all that's left is to erase it and start again. This can't be undone.",
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Sign out', style: 'destructive', onPress: () => void signOut() },
+        { text: 'Erase', style: 'destructive', onPress: () => void eraseBook() },
       ],
     );
 

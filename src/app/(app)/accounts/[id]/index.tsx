@@ -87,13 +87,19 @@ export default function AccountDetail() {
   if (!account) {
     return (
       <Screen title="Account">
-        {isError ? <Banner tone="danger" title="Couldn't load this account" body="Pull down to try again." /> : null}
+        {isError ? <Banner tone="danger" title="Couldn't load this account" body="It may have been deleted." /> : null}
       </Screen>
     );
   }
 
   const mismatch =
     typeof account.last_reported_balance === 'number' && account.last_reported_balance !== account.balance;
+
+  const inTotal = !account.include_in_total
+    ? 'No'
+    : account.balance_base === null
+      ? `No, there is no ${account.currency} exchange rate yet`
+      : 'Yes';
 
   return (
     <Screen title={account.name ?? 'Account'}>
@@ -108,11 +114,6 @@ export default function AccountDetail() {
           value={account.balance}
           currency={account.currency}
         />
-        {shown && account.currency !== 'RWF' && account.balance_base !== account.balance ? (
-          <Text variant="sub" color="ink2">
-            ≈ {formatMoney(account.balance_base, 'RWF')}
-          </Text>
-        ) : null}
       </View>
 
       {mismatch ? (
@@ -143,7 +144,7 @@ export default function AccountDetail() {
           label="Opening balance"
           value={<Balance value={account.opening_balance ?? 0} currency={account.currency} />}
         />
-        <Row divider label="In total balance" value={account.include_in_total ? 'Yes' : 'No'} />
+        <Row divider label="In total balance" value={inTotal} />
       </Card>
 
       <AccountTransactions id={id} />

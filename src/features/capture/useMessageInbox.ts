@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 import { create } from 'zustand';
-import { AFTER_WRITE_MS, repos, requestSync } from '../../config/data';
+import { repos } from '../../config/data';
 import { readInbox, removeFromInbox } from './inbox';
 import { recordReceived } from './received';
 import { useCapture, useScreenshots, type ReadMessage } from './useCapture';
@@ -13,7 +13,6 @@ let running: Promise<void> | null = null;
 
 async function recordAll() {
   const waiting: ReadMessage[] = [];
-  let changed = false;
   for (const m of await readInbox()) {
     try {
       const outcome = await recordReceived(repos, m);
@@ -21,14 +20,12 @@ async function recordAll() {
         waiting.push({ ...outcome.read, waitingId: m.id });
         continue;
       }
-      changed ||= outcome.result !== 'ignored';
       removeFromInbox(m.id);
     } catch {
       // Stays in the inbox for the next try.
     }
   }
   useWaitingMessages.setState({ waiting });
-  if (changed) requestSync(AFTER_WRITE_MS);
 }
 
 /** One pass at a time, so a message is never recorded twice. */

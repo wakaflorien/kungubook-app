@@ -23,9 +23,9 @@ export function createAutoLock({ idleMs = DEFAULT_AUTO_LOCK_MS, now = Date.now }
 
 export type AppStatus = 'booting' | 'signedOut' | 'onboarding' | 'locked' | 'ready';
 
-/** Where a cold start lands, from what is stored on the phone. */
-export function initialStatus(s: { hasTokens: boolean; onboarded: boolean; hasPin: boolean }): AppStatus {
-  if (!s.hasTokens) return 'signedOut';
+/** Where a cold start lands, from what is stored on the phone. `started`: there is a book here, signed in or not. */
+export function initialStatus(s: { started: boolean; onboarded: boolean; hasPin: boolean }): AppStatus {
+  if (!s.started) return 'signedOut';
   if (!s.onboarded || !s.hasPin) return 'onboarding';
   return 'locked';
 }
