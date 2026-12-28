@@ -4,6 +4,7 @@ import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import { Text } from './Text';
+import { useKeyboardCover } from './useKeyboardCover';
 
 export interface ScreenProps {
   children: ReactNode;
@@ -24,16 +25,20 @@ export interface ScreenProps {
 export function Screen({ children, title, refreshing, onRefresh }: ScreenProps) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
+  const covered = useKeyboardCover() ?? 0;
   return (
     <>
       {title !== undefined ? <Stack.Screen options={{ title }} /> : null}
       <ScrollView
         style={{ flex: 1, backgroundColor: t.colors.bg }}
         contentInsetAdjustmentBehavior="automatic"
+        // Searching: a result or button takes the first tap, and scrolling the results puts the keyboard away.
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={{
           paddingHorizontal: t.space.s4,
           paddingTop: t.space.s2,
-          paddingBottom: insets.bottom + t.space.s6,
+          paddingBottom: Math.max(insets.bottom, covered) + t.space.s6,
           gap: t.space.s6,
         }}
         refreshControl={

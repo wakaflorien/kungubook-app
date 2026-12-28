@@ -1,8 +1,9 @@
-import { DatePicker, Host } from '@expo/ui/swift-ui';
+import { DatePicker } from '@expo/ui/swift-ui';
 import { labelsHidden, tint } from '@expo/ui/swift-ui/modifiers';
 import { View } from 'react-native';
 import { useTheme } from '../theme';
 import type { DateTimeFieldProps } from './DateTimeField';
+import { SwiftHost } from './SwiftHost';
 import { Text } from './Text';
 
 /** iOS: a settings-style row with the system compact date and time pickers (tap opens the calendar / wheel). */
@@ -26,7 +27,7 @@ export function DateTimeField({ label, value, onChange, max }: DateTimeFieldProp
       <Text variant="body" style={{ flex: 1 }}>
         {label}
       </Text>
-      <Host matchContents>
+      <SwiftHost matchContents>
         <DatePicker
           title={label}
           selection={value}
@@ -35,7 +36,7 @@ export function DateTimeField({ label, value, onChange, max }: DateTimeFieldProp
           onDateChange={onChange}
           modifiers={[labelsHidden(), tint(t.colors.brand)]}
         />
-      </Host>
+      </SwiftHost>
     </View>
   );
 }
