@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { useRouter } from 'expo-router';
-import { View, useWindowDimensions } from 'react-native';
+import { View } from 'react-native';
 import { CURRENCIES } from '../../../features/accounts/meta';
-import { CoverPattern } from '../../../features/first-run/CoverPattern';
 import { LabelPlate } from '../../../features/first-run/LabelPlate';
 import { StepScreen } from '../../../features/first-run/StepScreen';
 import { useMe, useUpdateMe } from '../../../features/me/useMe';
@@ -11,6 +10,7 @@ import { typedName } from '../../../lib/first-run/quiet-book';
 import { haptic } from '../../../platform/haptics';
 import { useSession } from '../../../state/session';
 import { useTheme } from '../../../theme';
+import { cover } from '../../../theme/cover';
 import { Banner, Button, Input, Select, Text } from '../../../ui';
 
 const COUNTRIES = [
@@ -57,20 +57,14 @@ export default function Profile() {
 /** A strip of the cover with the label on it. */
 function LabelledCover({ name }: { name: string }) {
   const t = useTheme();
-  const { width } = useWindowDimensions();
-  const [height, setHeight] = useState(180);
   return (
     <View
-      onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
       style={{
-        backgroundColor: t.colors.navy,
-        marginTop: t.space.s1,
+        backgroundColor: cover.ground,
         padding: t.space.s4,
         paddingVertical: t.space.s6,
-        overflow: 'hidden',
       }}
     >
-      <CoverPattern width={width} height={height} centre={height / 2} />
       <LabelPlate name={name} />
     </View>
   );

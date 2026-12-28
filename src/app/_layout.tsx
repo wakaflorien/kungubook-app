@@ -28,7 +28,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, LogBox, Platform, View } from 'react-native';
 import { queryClient } from '../config/api';
 import { ClosedCover } from '../features/first-run/ClosedCover';
-import { isOpeningPending, skipOpening } from '../features/first-run/opening';
+import { skipOpening, useOpeningPending } from '../features/first-run/opening';
 import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
 import { useSession, type OnboardingStep } from '../state/session';
@@ -147,9 +147,7 @@ function Navigator() {
   const status = useSession((s) => s.status);
   const upgradeRequired = useSession((s) => s.upgradeRequired);
   const coverClosed = useSession((s) => s.coverClosed) && status === 'ready';
-  // The book's navy cover runs behind the status bar on Welcome and on the last page of the first run.
-  const segments: string[] = useSegments();
-  const onCover = coverClosed || segments.at(-1) === 'welcome';
+  const onSplash = useOpeningPending();
   useStatusRoute();
   const covered = useAutoLockAndCover();
   useSyncLoop(status === 'ready' || status === 'onboarding');
@@ -179,11 +177,11 @@ function Navigator() {
 
   return (
     <NavigationThemeProvider value={navigationTheme}>
-      <StatusBar style={t.scheme === 'dark' || onCover ? 'light' : 'dark'} />
+      <StatusBar style={t.scheme === 'dark' || coverClosed || onSplash ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.bg } }}>
         <Stack.Protected guard={status === 'signedOut'}>
           {/* On a cold start Welcome takes over from the splash screen in place, with no slide. */}
-          <Stack.Screen name="(auth)" options={{ animation: isOpeningPending() ? 'none' : 'default' }} />
+          <Stack.Screen name="(auth)" options={{ animation: onSplash ? 'none' : 'default' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'onboarding'}>
           {/* The same book on both sides, so it stays put while the page around it changes. */}
@@ -224,6 +222,8 @@ export default function RootLayout() {
     if (!ready) return;
     if (useSession.getState().status !== 'signedOut') {
       skipOpening();
+      // Coming back: the splash screen melts into the lock screen instead of cutting to it.
+      SplashScreen.setOptions({ fade: true, duration: 220 });
       void SplashScreen.hideAsync();
       return;
     }

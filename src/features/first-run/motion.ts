@@ -5,9 +5,10 @@ export const settle = Easing.bezier(0.2, 0, 0, 1);
 
 /** The opening, in ms from the first frame. It plays once and a tap skips it. */
 export const OPENING = {
-  ground: { delay: 0, duration: 200 },
-  band: { stagger: 45, duration: 380, lastOrder: 9 },
-  logo: { delay: 180, duration: 380 },
-  plate: { delay: 400, duration: 200 },
-  panel: { delay: 550, duration: 350 },
+  /** The splash screen draws back until it is the cover of a book. */
+  pullBack: { delay: 60, duration: 620 },
+  /** The name and the empty label appear on the cover. */
+  label: { delay: 420, duration: 200 },
+  /** The words and buttons under the book. */
+  words: { delay: 480, duration: 280 },
 } as const;

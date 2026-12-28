@@ -1,119 +1,103 @@
 import { useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Animated, Pressable, View, useWindowDimensions } from 'react-native';
-import { CoverPage } from '../../features/first-run/CoverPage';
-import { PLATE_LOGO } from '../../features/first-run/LabelPlate';
+import { Animated, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Book, bookLogoCentre } from '../../features/first-run/Book';
 import { OPENING, settle } from '../../features/first-run/motion';
 import { isOpeningPending, skipOpening } from '../../features/first-run/opening';
 import { useStartBook } from '../../features/first-run/useStartBook';
 import { useReduceMotion } from '../../platform/useReduceMotion';
 import { useTheme } from '../../theme';
-import { brandMark } from '../../theme/brandMark';
-import { Banner, Button, Logo, Text } from '../../ui';
+import { Banner, Button, Text } from '../../ui';
 
-/** The K on the phone's own splash screen (`imageWidth` in app.config.ts): the opening starts from that picture. */
-const SPLASH_LOGO = 120;
-/** The logo's tile at that size, with LogoTile's proportions. */
-const TILE = SPLASH_LOGO / 0.56;
-
-/** Screen 20 · Welcome: the closed book, with an empty label waiting for a name. */
+/** Screen 20 · Welcome: one closed book with an empty label, and one thing to do. */
 export default function Welcome() {
   const t = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { height, fontScale } = useWindowDimensions();
   const { start, busy, failure } = useStartBook();
   const [playing, setPlaying] = useState(isOpeningPending);
-  const opening = useOpening(playing, () => setPlaying(false));
+  // With large text the words need the room more than the book does.
+  const bookHeight = Math.round(Math.min(340, height * (fontScale > 1.5 ? 0.3 : 0.38)));
+  const { bookRef, onLayout, skip, book, words } = useOpening(playing, bookHeight, () => setPlaying(false));
 
   return (
-    <View style={{ flex: 1 }}>
-      <CoverPage
-        name=""
-        logoRef={opening.logoRef}
-        hideLogo={playing}
-        motion={playing ? opening.motion : undefined}
-        onLayout={opening.onLayout}
+    <View style={{ flex: 1, backgroundColor: t.colors.bg }}>
+      <ScrollView
+        alwaysBounceVertical={false}
+        contentInsetAdjustmentBehavior="never"
+        contentContainerStyle={{
+          flexGrow: 1,
+          paddingTop: insets.top + t.space.s5,
+          paddingBottom: Math.max(insets.bottom, t.space.s4),
+          paddingHorizontal: t.space.s4,
+          gap: t.space.s6,
+        }}
       >
-        <Text variant="hero" accessibilityRole="header">
-          Every franc in one book.
-        </Text>
-        <Text variant="body" color="ink2">
-          What you have, what you owe and who owes you. KunguBook can write down your MoMo and bank messages for you.
-        </Text>
-        {failure ? <Banner tone="danger" title="Couldn't start your book" body={failure} /> : null}
-        <Button
-          label="Start my book"
-          block
-          loading={busy}
-          onPress={() => void start()}
-          style={{ marginTop: t.space.s2 }}
-        />
-        <Button
-          label="I already have an account"
-          variant="ghost"
-          block
-          disabled={busy}
-          onPress={() => router.push('/sign-in')}
-        />
-      </CoverPage>
+        {/* Above the words while it still fills the screen. */}
+        <View style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', zIndex: 1 }}>
+          <View ref={bookRef} collapsable={false} onLayout={onLayout}>
+            <Book height={bookHeight} name="" opening={playing ? book : undefined} />
+          </View>
+        </View>
+        <Animated.View style={[{ gap: t.space.s3 }, playing && words]}>
+          <Text variant="hero" accessibilityRole="header">
+            Every franc in one book.
+          </Text>
+          <Text variant="body" color="ink2">
+            What you have, what you owe and who owes you. KunguBook can write down your MoMo and bank messages for you.
+          </Text>
+          {failure ? <Banner tone="danger" title="Couldn't start your book" body={failure} /> : null}
+          <Button
+            label="Start my book"
+            block
+            loading={busy}
+            onPress={() => void start()}
+            style={{ marginTop: t.space.s2 }}
+          />
+          <Button
+            label="I already have an account"
+            variant="ghost"
+            block
+            disabled={busy}
+            onPress={() => router.push('/sign-in')}
+          />
+        </Animated.View>
+      </ScrollView>
       {playing ? (
         <Pressable
           accessible={false}
-          onPress={opening.skip}
+          onPress={skip}
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
-        >
-          {/* The splash screen's forest ground gives way to the cover, and stays behind only as the logo's tile. */}
-          <Animated.View
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              backgroundColor: t.scheme === 'dark' ? brandMark.forestDark : brandMark.forest,
-              opacity: opening.ground,
-            }}
-          />
-          <Animated.View style={opening.logoStyle}>
-            <View
-              style={{
-                position: 'absolute',
-                width: TILE,
-                height: TILE,
-                borderRadius: TILE * 0.225,
-                backgroundColor: brandMark.forest,
-              }}
-            />
-            <Logo size={SPLASH_LOGO} />
-          </Animated.View>
-        </Pressable>
+        />
       ) : null}
     </View>
   );
 }
 
 /**
- * The opening: the ridges are cut outward from the centre, the logo travels from the splash screen to the label,
- * and the panel rises. The splash screen stays up until everything is measured, so nothing jumps.
+ * The opening: the splash screen draws back and turns out to be the cover of a book. One movement around the K, which
+ * never leaves the cover. The splash screen stays up until the book is measured, so nothing jumps.
  */
-function useOpening(playing: boolean, onDone: () => void) {
+function useOpening(playing: boolean, bookHeight: number, onDone: () => void) {
   const { width, height } = useWindowDimensions();
+  const t = useTheme();
   const reduce = useReduceMotion();
-  const logoRef = useRef<ComponentRef<typeof View>>(null);
+  const bookRef = useRef<ComponentRef<typeof View>>(null);
   const running = useRef<Animated.CompositeAnimation | null>(null);
   const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
   const [motion] = useState(() => ({
-    bands: Array.from({ length: OPENING.band.lastOrder + 1 }, () => new Animated.Value(0)),
-    plate: new Animated.Value(0),
-    panel: new Animated.Value(0),
+    pullBack: new Animated.Value(0),
+    label: new Animated.Value(0),
+    words: new Animated.Value(0),
   }));
-  // Measured again if the layout settles late: the logo is retargeted, the opening is not restarted.
   const ready = spot !== null;
-  const [travel] = useState(() => new Animated.Value(0));
-  const [ground] = useState(() => new Animated.Value(1));
 
+  // Measured again if the layout settles late: the book is retargeted, the opening is not restarted.
   const onLayout = useCallback(() => {
-    logoRef.current?.measureInWindow((x, y) => setSpot({ x: x + PLATE_LOGO / 2, y: y + PLATE_LOGO / 2 }));
+    bookRef.current?.measureInWindow((x, y) => setSpot({ x, y }));
   }, []);
 
   const done = useRef(onDone);
@@ -125,7 +109,8 @@ function useOpening(playing: boolean, onDone: () => void) {
     if (!playing || !ready || reduce === null) return;
     skipOpening();
     if (reduce) {
-      // Straight to the finished page: the splash screen gives way to it with no travel.
+      // Straight to the finished page: the splash screen fades into it with no travel.
+      SplashScreen.setOptions({ fade: true, duration: 220 });
       done.current();
       void SplashScreen.hideAsync();
       return;
@@ -133,38 +118,29 @@ function useOpening(playing: boolean, onDone: () => void) {
     const to = (value: Animated.Value, m: { delay: number; duration: number }) =>
       Animated.timing(value, { toValue: 1, ...m, easing: settle, useNativeDriver: true });
     const show = Animated.parallel([
-      ...motion.bands.map((v, i) => to(v, { delay: i * OPENING.band.stagger, duration: OPENING.band.duration })),
-      Animated.timing(ground, { toValue: 0, ...OPENING.ground, useNativeDriver: true }),
-      to(travel, OPENING.logo),
-      to(motion.plate, OPENING.plate),
-      to(motion.panel, OPENING.panel),
+      to(motion.pullBack, OPENING.pullBack),
+      to(motion.label, OPENING.label),
+      to(motion.words, OPENING.words),
     ]);
     running.current = show;
     void SplashScreen.hideAsync().finally(() => show.start(() => done.current()));
     return () => show.stop();
-  }, [playing, ready, reduce, motion, travel, ground]);
+  }, [playing, ready, reduce, motion]);
 
-  const from = { x: width / 2, y: height / 2 };
-  const target = spot ?? from;
+  const k = bookLogoCentre(bookHeight);
   return {
     onLayout,
-    logoRef,
-    motion,
-    ground,
+    bookRef,
     skip: () => running.current?.stop(),
-    logoStyle: {
-      position: 'absolute' as const,
-      left: from.x - TILE / 2,
-      top: from.y - TILE / 2,
-      width: TILE,
-      height: TILE,
-      alignItems: 'center' as const,
-      justifyContent: 'center' as const,
-      transform: [
-        { translateX: travel.interpolate({ inputRange: [0, 1], outputRange: [0, target.x - from.x] }) },
-        { translateY: travel.interpolate({ inputRange: [0, 1], outputRange: [0, target.y - from.y] }) },
-        { scale: travel.interpolate({ inputRange: [0, 1], outputRange: [1, PLATE_LOGO / TILE] }) },
-      ],
+    book: {
+      pullBack: motion.pullBack,
+      label: motion.label,
+      offset: spot ? { x: width / 2 - spot.x - k.x, y: height / 2 - spot.y - k.y } : { x: 0, y: 0 },
+      dark: t.scheme === 'dark',
+    },
+    words: {
+      opacity: motion.words,
+      transform: [{ translateY: motion.words.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
     },
   };
 }

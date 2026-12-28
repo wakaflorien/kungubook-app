@@ -1,51 +1,48 @@
-import type { ComponentRef, Ref } from 'react';
 import { View } from 'react-native';
 import { useTheme } from '../../theme';
+import { cover } from '../../theme/cover';
 import { LogoTile, Text } from '../../ui';
 
-export const PLATE_LOGO = 28;
-
-/** The label on the book's cover: whose book it is. */
-export function LabelPlate({
-  name,
-  logoRef,
-  hideLogo,
-}: {
+export interface LabelPlateProps {
   name: string;
-  logoRef?: Ref<ComponentRef<typeof View>>;
-  hideLogo?: boolean;
-}) {
+  /** Where it's stuck: on the small book, on the cover up close, or alone (then it carries the logo itself). */
+  on?: 'book' | 'cover';
+}
+
+/** The paper label on the book's cover: whose book it is. */
+export function LabelPlate({ name, on }: LabelPlateProps) {
   const t = useTheme();
+  const small = on === 'book';
   return (
     <View
       accessible
       accessibilityLabel={name ? `KunguBook. This book belongs to ${name}` : 'KunguBook. No name on the label yet'}
       style={{
-        width: 236,
+        width: on ? '100%' : 236,
         maxWidth: '100%',
-        paddingHorizontal: 14,
-        paddingVertical: t.space.s3,
-        borderRadius: t.radius.sm,
-        backgroundColor: t.colors.surface,
+        paddingHorizontal: small ? t.space.s3 : 14,
+        paddingVertical: small ? 10 : t.space.s3,
+        borderRadius: small ? 4 : t.radius.sm,
+        backgroundColor: cover.label,
       }}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space.s2 }}>
-        <View ref={logoRef} collapsable={false} style={{ opacity: hideLogo ? 0 : 1 }}>
-          <LogoTile size={PLATE_LOGO} />
+      {on ? null : (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space.s2, marginBottom: 10 }}>
+          <LogoTile size={28} />
+          <Text variant="title3" maxFontSizeMultiplier={1.6} style={{ color: cover.labelInk }}>
+            KunguBook
+          </Text>
         </View>
-        <Text variant="title3" maxFontSizeMultiplier={1.6}>
-          KunguBook
-        </Text>
-      </View>
-      <Text variant="sub" color="ink2" maxFontSizeMultiplier={1.6} style={{ marginTop: 10 }}>
+      )}
+      <Text variant="sub" maxFontSizeMultiplier={small ? 1 : 1.6} style={{ color: cover.labelInk2 }}>
         This book belongs to
       </Text>
       <View
         style={{
-          minHeight: 34,
+          minHeight: small ? 26 : 34,
           justifyContent: 'flex-end',
           borderBottomWidth: 1,
-          borderBottomColor: t.colors.lineStrong,
+          borderBottomColor: cover.labelLine,
         }}
       >
         <Text
@@ -53,8 +50,8 @@ export function LabelPlate({
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.6}
-          maxFontSizeMultiplier={1.4}
-          style={{ paddingBottom: 4 }}
+          maxFontSizeMultiplier={small ? 1 : 1.4}
+          style={{ paddingBottom: 4, color: cover.labelInk }}
         >
           {name || ' '}
         </Text>

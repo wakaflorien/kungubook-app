@@ -3,6 +3,7 @@ import { Animated, View, useWindowDimensions } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useReduceMotion } from '../../platform/useReduceMotion';
 import { useTheme } from '../../theme';
+import { cover } from '../../theme/cover';
 
 const HEIGHT = 40;
 const PEAK = 78;
@@ -21,8 +22,8 @@ function Peaks({ from, to, lit }: { from: number; to: number; lit?: boolean }) {
       {Array.from({ length: to - from }, (_, k) => {
         const [a, b] = facets(from + k);
         return [
-          <Path key={`a${k}`} d={a} fill={lit ? t.colors.ridgeLit : t.colors.navy2} />,
-          <Path key={`b${k}`} d={b} fill={lit ? t.colors.ridgeLitShade : t.colors.navyMid} />,
+          <Path key={`a${k}`} d={a} fill={lit ? t.colors.ridgeLit : cover.pressed} />,
+          <Path key={`b${k}`} d={b} fill={lit ? t.colors.ridgeLitShade : cover.pressedShade} />,
         ];
       })}
     </Svg>
@@ -31,7 +32,6 @@ function Peaks({ from, to, lit }: { from: number; to: number; lit?: boolean }) {
 
 /** Setup progress as a ridge: one peak per step, and the newest lights up when the step arrives. */
 export function StepStrip({ step, total }: { step: number; total: number }) {
-  const t = useTheme();
   const reduce = useReduceMotion();
   const [glow] = useState(() => new Animated.Value(0));
 
@@ -54,7 +54,7 @@ export function StepStrip({ step, total }: { step: number; total: number }) {
       accessibilityRole="progressbar"
       accessibilityLabel="Setup"
       accessibilityValue={{ min: 0, max: total, now: step, text: `Step ${step} of ${total}` }}
-      style={{ height: HEIGHT, backgroundColor: t.colors.navy, overflow: 'hidden' }}
+      style={{ height: HEIGHT, backgroundColor: cover.ground, overflow: 'hidden' }}
     >
       <View style={layer}>
         <Peaks from={0} to={total} />

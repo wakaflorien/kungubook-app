@@ -1,49 +1,41 @@
-import type { ComponentRef, ReactNode, Ref } from 'react';
-import { Animated, ScrollView, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import type { ReactNode } from 'react';
+import { ScrollView, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme';
-import { CoverPattern } from './CoverPattern';
+import { cover } from '../../theme/cover';
+import { Logo, Text } from '../../ui';
+import { SPINE } from './Book';
 import { LabelPlate } from './LabelPlate';
 
-export interface CoverPageProps {
-  name: string;
-  /** The panel under the cover: heading, a line or two, and the buttons. */
-  children: ReactNode;
-  logoRef?: Ref<ComponentRef<typeof View>>;
-  hideLogo?: boolean;
-  /** Set only while the opening plays. */
-  motion?: { bands: Animated.Value[]; plate: Animated.Value; panel: Animated.Value };
-  onLayout?: (e: LayoutChangeEvent) => void;
-}
-
-/** The closed book: the zigzag cover edge to edge, the label plate, and a panel at the bottom. */
-export function CoverPage({ name, children, logoRef, hideLogo, motion, onLayout }: CoverPageProps) {
+/** The closed book up close: the cover edge to edge, its label, and a panel with the words and buttons. */
+export function CoverPage({ name, children }: { name: string; children: ReactNode }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const { height } = useWindowDimensions();
 
   return (
-    <View onLayout={onLayout} style={{ flex: 1, backgroundColor: t.colors.navy }}>
-      <CoverPattern width={width} height={height} centre={height < 700 ? 120 : 190} reveal={motion?.bands} />
-      <Animated.View
+    <View style={{ flex: 1, backgroundColor: cover.ground }}>
+      <View
+        style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: SPINE * 1.5, backgroundColor: cover.spine }}
+      />
+      <View
         style={{
           flex: 1,
-          justifyContent: 'flex-end',
-          alignItems: 'flex-start',
-          padding: t.space.s4,
-          paddingTop: insets.top,
-          opacity: motion?.plate ?? 1,
+          overflow: 'hidden',
+          padding: t.space.s6,
+          paddingLeft: t.space.s6 + SPINE * 1.5,
+          paddingTop: insets.top + t.space.s4,
         }}
       >
-        <LabelPlate name={name} logoRef={logoRef} hideLogo={hideLogo} />
-      </Animated.View>
-      <Animated.View
-        style={{
-          maxHeight: '74%',
-          backgroundColor: t.colors.bg,
-          transform: [{ translateY: motion?.panel.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) ?? 0 }],
-        }}
-      >
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: t.space.s3 }}>
+          <Logo size={Math.min(132, height * 0.13)} />
+          <Text variant="title1" maxFontSizeMultiplier={1.2} accessible={false} style={{ color: cover.label }}>
+            KunguBook
+          </Text>
+        </View>
+        <LabelPlate name={name} on="cover" />
+      </View>
+      <View style={{ maxHeight: '74%', backgroundColor: t.colors.bg }}>
         <ScrollView
           alwaysBounceVertical={false}
           contentContainerStyle={{
@@ -55,7 +47,7 @@ export function CoverPage({ name, children, logoRef, hideLogo, motion, onLayout 
         >
           {children}
         </ScrollView>
-      </Animated.View>
+      </View>
     </View>
   );
 }
