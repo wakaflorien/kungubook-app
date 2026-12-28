@@ -1,12 +1,12 @@
 import type { Account, components, Transaction } from '../api';
-import { balanceEffect, dayKey, splitProblem, startOfDay, totals, type Totals } from '../lib/ledger';
+import { balanceEffect, dayKey, splitProblem, startOfDay, type Totals } from '../lib/ledger';
 import { bestDuplicate, findDuplicates, mergeDuplicate, type DuplicateMatch, type MergeRow } from '../lib/dedupe';
 import { sameTransfer, type TransferSide } from '../lib/dedupe/transfer';
 import { parseMessage } from '../lib/parsers';
 import type { ColumnMapping, StatementRow } from '../lib/statements/types';
 import { newId } from '../lib/id';
 import type { SqlValue } from './driver';
-import type { LocalStore, StoredRow } from './store';
+import { fromColumns, type LocalStore, type StoredRow } from './store';
 
 export type Category = components['schemas']['Category'];
 export type TxnKind = components['schemas']['TxnKind'];
@@ -134,7 +134,6 @@ export class ValidationError extends Error {
   }
 }
 
-const parse = <T>(json: string) => JSON.parse(json) as T;
 const live = <T extends { deleted_at?: string | null }>(r: T | null): r is T => !!r && !r.deleted_at;
 
 export function createRepositories(store: LocalStore, opts: { timeZone?: () => string; baseCurrency?: () => string }) {
@@ -147,11 +146,8 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
   // ------------------------------------------------------------------ accounts
   /** Opening balance plus the confirmed transactions, with the rules of `balanceEffect` (docs/05 §4). */
   async function withBalances(where: string, params: readonly SqlValue[] = []): Promise<Acct[]> {
-    const rows = await store.read<{ json: string; moved: number }>(
-      `SELECT a.json, COALESCE(SUM(CASE t.kind
-           WHEN 'in' THEN json_extract(t.json, '$.amount')
-           ELSE -(json_extract(t.json, '$.amount') + COALESCE(json_extract(t.json, '$.fee'), 0))
-         END), 0) AS moved
+    const rows = await store.read<{ moved: number }>(
+      `SELECT a.*, COALESCE(SUM(CASE t.kind WHEN 'in' THEN t.amount ELSE -(t.amount + t.fee) END), 0) AS moved
        FROM accounts a
        LEFT JOIN transactions t ON t.account_id = a.id AND t.deleted_at IS NULL AND t.status != 'pending_review'
          AND t.split_parent_id IS NULL
@@ -160,7 +156,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       params,
     );
     return rows.map((r) => {
-      const a = parse<SavedAcct>(r.json);
+      const a = fromColumns<SavedAcct>('accounts', r);
       const balance = (a.opening_balance ?? 0) + r.moved;
       return { ...a, balance, balance_base: inBase(balance, a.currency) };
     });
@@ -228,25 +224,26 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
   // ------------------------------------------------------------------ categories
   const categories = {
     async list(direction?: TxnKind): Promise<Category[]> {
-      const rows = await store.read<{ json: string }>(
-        `SELECT json FROM categories WHERE deleted_at IS NULL ${direction ? 'AND direction = ?' : ''}
+      const rows = await store.read<object>(
+        `SELECT * FROM categories WHERE deleted_at IS NULL ${direction ? 'AND direction = ?' : ''}
          ORDER BY sort_order, name`,
         direction ? [direction] : [],
       );
-      return rows.map((r) => parse<Category>(r.json));
+      return rows.map((r) => fromColumns<Category>('categories', r));
     },
   };
 
   // ------------------------------------------------------------------ transactions
-  const readTxn = (json: string): Txn & StoredRow => {
-    const t = parse<Txn & StoredRow>(json);
+  const toTxn = (raw: object): Txn & StoredRow => {
+    const t = fromColumns<Txn & StoredRow>('transactions', raw);
     return { ...t, amount_base: inBase(t.amount, t.currency) };
   };
 
-  async function getTxn(id: string) {
-    const [r] = await store.read<{ json: string }>('SELECT json FROM transactions WHERE id = ?', [id]);
-    return r ? readTxn(r.json) : null;
-  }
+  /** Transactions from a query that selects their columns. */
+  const readTxns = async (sql: string, params?: readonly SqlValue[]) =>
+    (await store.read<object>(sql, params)).map(toTxn);
+
+  const getTxn = async (id: string) => (await readTxns('SELECT * FROM transactions WHERE id = ?', [id]))[0] ?? null;
 
   async function accountOrThrow(id: string) {
     const a = await store.getRow<SavedAcct & StoredRow>('accounts', id);
@@ -355,11 +352,11 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
   ): Promise<Txn | null> {
     const at = Date.parse(t.occurred_at);
     const twoHours = 2 * 3_600_000;
-    const rows = await store.read<{ json: string; text: string | null }>(
-      `SELECT t.json, r.text FROM transactions t LEFT JOIN raw_messages r ON r.txn_id = t.id
+    const rows = await store.read<{ message_text: string | null }>(
+      `SELECT t.*, r.text AS message_text FROM transactions t LEFT JOIN raw_messages r ON r.txn_id = t.id
        WHERE t.deleted_at IS NULL AND t.transfer_group_id IS NULL AND t.split_parent_id IS NULL
          AND t.status = 'confirmed' AND t.kind = ? AND t.account_id != ? AND t.occurred_at BETWEEN ? AND ?
-         AND json_extract(t.json, '$.source_hash') IS NOT NULL`,
+         AND t.source_hash IS NOT NULL`,
       [
         t.kind === 'in' ? 'out' : 'in',
         t.account_id,
@@ -370,9 +367,9 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     const side = await transferSide(t, text);
     const found: Txn[] = [];
     for (const r of rows) {
-      const other = readTxn(r.json);
+      const other = toTxn(r);
       if (other.amount !== t.amount || other.currency !== t.currency || other.has_parts) continue;
-      const otherSide = await transferSide(other, r.text ?? undefined);
+      const otherSide = await transferSide(other, r.message_text ?? undefined);
       if (t.kind === 'out' ? sameTransfer(side, otherSide) : sameTransfer(otherSide, side)) found.push(other);
     }
     const gap = (x: Txn) => Math.abs(Date.parse(x.occurred_at) - at);
@@ -392,11 +389,11 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
 
   async function itemsFor(rows: Txn[]): Promise<TransactionItem[]> {
     const [accts, cats] = await Promise.all([
-      store.read<{ json: string }>('SELECT json FROM accounts'),
-      store.read<{ json: string }>('SELECT json FROM categories'),
+      store.read<object>('SELECT * FROM accounts'),
+      store.read<object>('SELECT * FROM categories'),
     ]);
-    const accountById = new Map(accts.map((r) => parse<Acct>(r.json)).map((a) => [a.id ?? '', a]));
-    const categoryById = new Map(cats.map((r) => parse<Category>(r.json)).map((c) => [c.id, c]));
+    const accountById = new Map(accts.map((r) => fromColumns<SavedAcct>('accounts', r)).map((a) => [a.id ?? '', a]));
+    const categoryById = new Map(cats.map((r) => fromColumns<Category>('categories', r)).map((c) => [c.id, c]));
 
     // Both legs of a transfer become one item (placed where the first leg appears).
     const groups = new Map<string, Txn[]>();
@@ -404,11 +401,11 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       if (t.transfer_group_id) groups.set(t.transfer_group_id, [...(groups.get(t.transfer_group_id) ?? []), t]);
     const missing = [...groups.entries()].filter(([, legs]) => legs.length < 2).map(([g]) => g);
     if (missing.length) {
-      const extra = await store.read<{ json: string }>(
-        `SELECT json FROM transactions WHERE deleted_at IS NULL AND transfer_group_id IN (${missing.map(() => '?').join(',')})`,
+      const extra = await readTxns(
+        `SELECT * FROM transactions WHERE deleted_at IS NULL AND transfer_group_id IN (${missing.map(() => '?').join(',')})`,
         missing,
       );
-      for (const t of extra.map((r) => readTxn(r.json))) {
+      for (const t of extra) {
         const legs = groups.get(t.transfer_group_id!)!;
         if (!legs.some((l) => l.id === t.id)) legs.push(t);
       }
@@ -491,7 +488,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     if (q) {
       // "18,500" and "18500" both find RWF 18,500.
       const digits = q.replace(/[^\d]/g, '');
-      clauses.push(`(t.search LIKE ? OR c.name LIKE ?${digits ? ' OR t.search LIKE ?' : ''})`);
+      clauses.push(`(t.search LIKE ? OR c.search LIKE ?${digits ? ' OR t.search LIKE ?' : ''})`);
       params.push(`%${q}%`, `%${q}%`, ...(digits ? [`%${digits}%`] : []));
     }
     return { sql: clauses.join(' AND '), params };
@@ -501,26 +498,29 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     /** Activity: newest first, transfers shown once. */
     async list(f: TransactionFilter = {}): Promise<TransactionItem[]> {
       const { sql, params } = where(f);
-      const rows = await store.read<{ json: string }>(
-        `SELECT t.json FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+      const rows = await readTxns(
+        `SELECT t.* FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
          WHERE ${sql} ORDER BY t.occurred_at DESC, t.rowid DESC LIMIT ?`,
         [...params, f.limit ?? 1000],
       );
-      return itemsFor(rows.map((r) => readTxn(r.json)));
+      return itemsFor(rows);
     },
 
     /** Income and spending for the filter (transfers and pending items excluded; split parts used). */
     async totals(f: TransactionFilter = {}): Promise<Totals & { count: number }> {
       // Parts carry their parent's account, direction, status and date, so the filter applies to them directly.
-      const { sql, params } = where({ ...f, limit: undefined }, true);
-      const rows = await store.read<{ json: string }>(
-        `SELECT t.json FROM transactions t LEFT JOIN categories c ON c.id = t.category_id WHERE ${sql}`,
-        params,
+      const { sql, params } = where(f, true);
+      // Added up by SQLite with the rules of `totals` in lib/ledger: a year can hold thousands of rows.
+      const counted = `t.status != 'pending_review' AND t.transfer_group_id IS NULL AND NOT t.has_parts AND t.currency = ?`;
+      const [r] = await store.read<Totals & { count: number }>(
+        `SELECT
+           COALESCE(SUM(CASE WHEN ${counted} AND t.kind = 'in' THEN t.amount END), 0) AS income,
+           COALESCE(SUM(CASE WHEN ${counted} AND t.kind = 'out' THEN t.amount + t.fee END), 0) AS spending,
+           COUNT(DISTINCT CASE WHEN t.split_parent_id IS NULL THEN COALESCE(t.transfer_group_id, t.id) END) AS count
+         FROM transactions t LEFT JOIN categories c ON c.id = t.category_id WHERE ${sql}`,
+        [base(), base(), ...params],
       );
-      const list = rows.map((r) => readTxn(r.json));
-      const shown = list.filter((t) => !t.split_parent_id);
-      const groups = new Set(shown.map((t) => t.transfer_group_id).filter(Boolean));
-      return { ...totals(list), count: shown.filter((t) => !t.transfer_group_id).length + groups.size };
+      return r!;
     },
 
     async get(id: string) {
@@ -529,12 +529,10 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       const [item] = await itemsFor([t]);
       const parts = t.has_parts
         ? await itemsFor(
-            (
-              await store.read<{ json: string }>(
-                'SELECT json FROM transactions WHERE split_parent_id = ? AND deleted_at IS NULL ORDER BY rowid',
-                [id],
-              )
-            ).map((r) => readTxn(r.json)),
+            await readTxns(
+              'SELECT * FROM transactions WHERE split_parent_id = ? AND deleted_at IS NULL ORDER BY rowid',
+              [id],
+            ),
           )
         : [];
       return { ...item!, parts };
@@ -563,11 +561,10 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     /** Undoes a wrong link: the two legs become an expense and an income again. Balances don't change. */
     async separateTransfer(groupId: string) {
       await store.write(async () => {
-        const legs = await store.read<{ json: string }>(
-          'SELECT json FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL',
-          [groupId],
-        );
-        for (const t of legs.map((r) => readTxn(r.json))) await save({ ...t, transfer_group_id: null });
+        const legs = await readTxns('SELECT * FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL', [
+          groupId,
+        ]);
+        for (const t of legs) await save({ ...t, transfer_group_id: null });
       });
     },
 
@@ -578,11 +575,11 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     ): Promise<SimilarTransaction | null> {
       const at = Date.parse(d.occurred_at);
       const twoDays = 2 * 86_400_000;
-      const rows = await store.read<{ json: string }>(
-        `SELECT json FROM transactions WHERE deleted_at IS NULL AND split_parent_id IS NULL AND (
+      const rows = await readTxns(
+        `SELECT * FROM transactions WHERE deleted_at IS NULL AND split_parent_id IS NULL AND (
            (occurred_at >= ? AND occurred_at <= ?)
-           OR json_extract(json, '$.source_hash') = ?
-           OR upper(json_extract(json, '$.reference')) = ?)`,
+           OR source_hash = ?
+           OR upper(reference) = ?)`,
         [
           new Date(at - twoDays).toISOString(),
           new Date(at + twoDays).toISOString(),
@@ -590,11 +587,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
           (message.reference ?? '').trim().toUpperCase() || null,
         ],
       );
-      const match = bestDuplicate(
-        { ...d, reference: message.reference, source_hash: message.source_hash },
-        rows.map((r) => readTxn(r.json)),
-        tz(),
-      );
+      const match = bestDuplicate({ ...d, reference: message.reference, source_hash: message.source_hash }, rows, tz());
       if (!match) return null;
       const [item] = await itemsFor([match.existing]);
       return { ...match, item: item! };
@@ -608,17 +601,15 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       if (!rows.length) return [];
       const times = rows.map((r) => Date.parse(r.occurred_at));
       const twoDays = 2 * 86_400_000;
-      const saved = (
-        await store.read<{ json: string }>(
-          `SELECT json FROM transactions WHERE deleted_at IS NULL AND split_parent_id IS NULL AND account_id = ?
-           AND occurred_at BETWEEN ? AND ?`,
-          [
-            accountId,
-            new Date(times.reduce((a, b) => Math.min(a, b)) - twoDays).toISOString(),
-            new Date(times.reduce((a, b) => Math.max(a, b)) + twoDays).toISOString(),
-          ],
-        )
-      ).map((r) => readTxn(r.json));
+      const saved = await readTxns(
+        `SELECT * FROM transactions WHERE deleted_at IS NULL AND split_parent_id IS NULL AND account_id = ?
+         AND occurred_at BETWEEN ? AND ?`,
+        [
+          accountId,
+          new Date(times.reduce((a, b) => Math.min(a, b)) - twoDays).toISOString(),
+          new Date(times.reduce((a, b) => Math.max(a, b)) + twoDays).toISOString(),
+        ],
+      );
       const taken = new Set<string>();
       const states: ImportState[] = rows.map(() => 'new');
       // Certain matches first, so a weaker one never takes the transaction another row belongs to.
@@ -740,11 +731,10 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         });
         // Parts follow their parent's account, direction and status.
         if (before.has_parts) {
-          const parts = await store.read<{ json: string }>(
-            'SELECT json FROM transactions WHERE split_parent_id = ? AND deleted_at IS NULL',
-            [id],
-          );
-          for (const p of parts.map((r) => readTxn(r.json))) {
+          const parts = await readTxns('SELECT * FROM transactions WHERE split_parent_id = ? AND deleted_at IS NULL', [
+            id,
+          ]);
+          for (const p of parts) {
             await save({ ...p, account_id: after.account_id, kind: after.kind, status: after.status });
           }
         }
@@ -763,13 +753,11 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       return store.write(async () => {
         const t = await getTxn(id);
         if (!live(t)) return [];
-        const related = (
-          await store.read<{ json: string }>(
-            `SELECT json FROM transactions WHERE deleted_at IS NULL AND id != ? AND
-             ((transfer_group_id IS NOT NULL AND transfer_group_id = ?) OR split_parent_id = ?)`,
-            [id, t.transfer_group_id ?? null, id],
-          )
-        ).map((r) => readTxn(r.json));
+        const related = await readTxns(
+          `SELECT * FROM transactions WHERE deleted_at IS NULL AND id != ? AND
+           ((transfer_group_id IS NOT NULL AND transfer_group_id = ?) OR split_parent_id = ?)`,
+          [id, t.transfer_group_id ?? null, id],
+        );
         for (const r of related) await remove(r);
         await remove(t);
         return [t, ...related];
@@ -782,7 +770,20 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         for (const s of snapshot) {
           const current = await getTxn(s.id);
           if (current && !current.deleted_at) continue;
-          await save({ ...s, version: current?.version ?? s.version, deleted_at: null });
+          // The same message may have been saved again since. Both stay, and the newer one keeps the mark.
+          const again =
+            s.source_hash &&
+            (await readTxns(
+              `SELECT * FROM transactions WHERE source_hash = ? AND account_id = ? AND id != ?
+               AND deleted_at IS NULL AND split_parent_id IS NULL`,
+              [s.source_hash, s.account_id, s.id],
+            ));
+          await save({
+            ...s,
+            ...(again && again.length ? { source_hash: null } : {}),
+            version: current?.version ?? s.version,
+            deleted_at: null,
+          });
         }
       });
     },
@@ -812,12 +813,9 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         throw new ValidationError('Choose two different accounts', 'to_account_id');
       checkAmount(d.amount);
       return store.write(async () => {
-        const legs = (
-          await store.read<{ json: string }>(
-            'SELECT json FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL',
-            [groupId],
-          )
-        ).map((r) => readTxn(r.json));
+        const legs = await readTxns('SELECT * FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL', [
+          groupId,
+        ]);
         const out = legs.find((l) => l.kind === 'out');
         const inn = legs.find((l) => l.kind === 'in');
         if (!out || !inn) throw new ValidationError('This transfer was deleted');
@@ -858,11 +856,8 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         if (problem) throw new ValidationError(problem, 'parts');
         if (parts.some((p) => !p.category_id)) throw new ValidationError('Choose a category for each part', 'parts');
 
-        const old = await store.read<{ json: string }>(
-          'SELECT json FROM transactions WHERE split_parent_id = ? AND deleted_at IS NULL',
-          [id],
-        );
-        for (const r of old) await remove(readTxn(r.json));
+        const old = await readTxns('SELECT * FROM transactions WHERE split_parent_id = ? AND deleted_at IS NULL', [id]);
+        for (const part of old) await remove(part);
 
         const now = store.now();
         const created: Txn[] = [];
@@ -895,7 +890,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     /** The columns and account chosen last time for a file with this header (US-10). */
     async get(header: readonly string[]) {
       const json = await store.getMeta(columnsKey(header));
-      return json ? parse<{ map: ColumnMapping; account_id: string }>(json) : null;
+      return json ? (JSON.parse(json) as { map: ColumnMapping; account_id: string }) : null;
     },
     remember: (header: readonly string[], map: ColumnMapping, accountId: string) =>
       store.write(() => store.setMeta(columnsKey(header), JSON.stringify({ map, account_id: accountId })), false),

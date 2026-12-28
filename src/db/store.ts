@@ -12,37 +12,110 @@ export interface StoredRow {
   [field: string]: unknown;
 }
 
-/** The indexed columns stored next to each row's JSON. */
-function columns(table: LedgerTable, row: StoredRow): Record<string, SqlValue> {
-  const deleted_at = row.deleted_at ?? null;
-  switch (table) {
-    case 'accounts':
-      return { sort_order: Number(row.sort_order ?? 0), deleted_at };
-    case 'categories':
-      return {
-        direction: String(row.direction ?? 'out'),
-        name: String(row.name ?? '').toLowerCase(),
-        sort_order: Number(row.sort_order ?? 0),
-        deleted_at,
-      };
-    case 'transactions':
-      return {
-        account_id: String(row.account_id),
-        kind: String(row.kind),
-        status: String(row.status ?? 'confirmed'),
-        source: String(row.source ?? 'manual'),
-        category_id: (row.category_id as string | null | undefined) ?? null,
-        occurred_at: String(row.occurred_at),
-        transfer_group_id: (row.transfer_group_id as string | null | undefined) ?? null,
-        split_parent_id: (row.split_parent_id as string | null | undefined) ?? null,
-        // Text the Activity search looks in (category names are matched through a join).
-        search: [row.counterparty_text, row.note, row.reference, row.amount]
-          .filter((v) => v !== undefined && v !== null && v !== '')
-          .join(' ')
-          .toLowerCase(),
-        deleted_at,
-      };
+/**
+ * How a column's empty value is written and read.
+ * - `required`: never empty. A missing value keeps what is saved, or takes the column's default on a new row.
+ * - `flag`: a required true or false, saved as 1 or 0.
+ * - `nullable`: null when empty.
+ * - `optional`: null in the table, left out of the row.
+ */
+type ColumnType = 'required' | 'flag' | 'nullable' | 'optional';
+
+const META = {
+  created_at: 'optional',
+  updated_at: 'optional',
+  deleted_at: 'nullable',
+  version: 'required',
+} as const;
+
+/** The columns of each table. A field that isn't here isn't saved. */
+const COLUMNS: Record<LedgerTable, Record<string, ColumnType>> = {
+  accounts: {
+    id: 'required',
+    type: 'required',
+    name: 'required',
+    provider: 'optional',
+    number_last: 'optional',
+    currency: 'required',
+    opening_balance: 'required',
+    opening_date: 'optional',
+    include_in_total: 'flag',
+    linked_account_id: 'nullable',
+    last_reported_balance: 'nullable',
+    last_reported_at: 'nullable',
+    archived: 'flag',
+    sort_order: 'required',
+    ...META,
+  },
+  categories: {
+    id: 'required',
+    direction: 'required',
+    name: 'required',
+    icon: 'optional',
+    is_system: 'flag',
+    sort_order: 'required',
+    ...META,
+  },
+  transactions: {
+    id: 'required',
+    account_id: 'required',
+    kind: 'required',
+    amount: 'required',
+    fee: 'required',
+    currency: 'required',
+    occurred_at: 'required',
+    status: 'required',
+    source: 'required',
+    category_id: 'nullable',
+    contact_id: 'nullable',
+    project_id: 'nullable',
+    counterparty_text: 'optional',
+    note: 'optional',
+    reference: 'optional',
+    balance_after: 'nullable',
+    source_hash: 'nullable',
+    transfer_group_id: 'nullable',
+    split_parent_id: 'nullable',
+    has_parts: 'flag',
+    import_id: 'nullable',
+    rule_id: 'nullable',
+    merged_into_id: 'nullable',
+    ...META,
+  },
+};
+
+/** The text search looks in, in lower case. */
+function searchText(table: LedgerTable, row: StoredRow): Record<string, string> {
+  if (table === 'accounts') return {};
+  const parts = table === 'categories' ? [row.name] : [row.counterparty_text, row.note, row.reference, row.amount];
+  return {
+    search: parts
+      .filter((v) => v !== undefined && v !== null && v !== '')
+      .join(' ')
+      .toLowerCase(),
+  };
+}
+
+function toColumns(table: LedgerTable, row: StoredRow): Record<string, SqlValue> {
+  const out: Record<string, SqlValue> = {};
+  for (const [name, type] of Object.entries(COLUMNS[table])) {
+    const v = row[name] as SqlValue | boolean | undefined;
+    if (typeof v === 'boolean') out[name] = v ? 1 : 0;
+    else if (v !== undefined && v !== null) out[name] = v;
+    else if (type === 'nullable' || type === 'optional') out[name] = null;
   }
+  return { ...out, ...searchText(table, row) };
+}
+
+/** A row as the app uses it. Extra columns in `raw`, such as a sum in the same query, are left out. */
+export function fromColumns<T>(table: LedgerTable, raw: object): T {
+  const out: Record<string, unknown> = {};
+  for (const [name, type] of Object.entries(COLUMNS[table])) {
+    const v = (raw as Record<string, unknown>)[name] ?? null;
+    if (type === 'flag') out[name] = v === 1;
+    else if (v !== null || type === 'nullable') out[name] = v;
+  }
+  return out as T;
 }
 
 export interface LocalStoreOptions {
@@ -96,16 +169,18 @@ export function createLocalStore(driver: SqlDriver, options: LocalStoreOptions =
 
   async function getRow<T extends StoredRow>(table: LedgerTable, id: string): Promise<T | null> {
     await init();
-    const r = await driver.get<{ json: string }>(`SELECT json FROM ${table} WHERE id = ?`, [id]);
-    return r ? (JSON.parse(r.json) as T) : null;
+    const r = await driver.get<object>(`SELECT * FROM ${table} WHERE id = ?`, [id]);
+    return r ? fromColumns<T>(table, r) : null;
   }
 
+  /** Adds the row, or changes the saved one with the same id. Must run inside `write`. */
   async function putRow(table: LedgerTable, row: StoredRow) {
-    const cols = columns(table, row);
-    const names = ['id', 'json', ...Object.keys(cols)];
+    const cols = toColumns(table, row);
+    const names = Object.keys(cols);
     await driver.run(
-      `INSERT OR REPLACE INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
-      [row.id, JSON.stringify(row), ...Object.values(cols)],
+      `INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})
+       ON CONFLICT (id) DO UPDATE SET ${names.map((n) => `${n} = excluded.${n}`).join(', ')}`,
+      Object.values(cols),
     );
   }
 

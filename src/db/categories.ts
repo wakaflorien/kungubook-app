@@ -29,23 +29,21 @@ export const DEFAULT_CATEGORIES: readonly { name: string; direction: 'in' | 'out
 export async function addDefaultCategories(driver: SqlDriver, at: string) {
   const row = await driver.get<{ n: number }>('SELECT COUNT(*) AS n FROM categories');
   if (row?.n) return;
-  const values = DEFAULT_CATEGORIES.map((c, i) => {
-    const id = newId();
-    const json = {
-      id,
-      ...c,
-      sort_order: i,
-      is_system: true,
-      created_at: at,
-      updated_at: at,
-      deleted_at: null,
-      version: 1,
-    };
-    return [id, JSON.stringify(json), c.direction, c.name.toLowerCase(), i];
-  });
+  const values = DEFAULT_CATEGORIES.map((c, i) => [
+    newId(),
+    c.direction,
+    c.name,
+    c.icon,
+    1,
+    i,
+    c.name.toLowerCase(),
+    at,
+    at,
+  ]);
   // One statement, so a book never ends up with half of them.
   await driver.run(
-    `INSERT INTO categories (id, json, direction, name, sort_order) VALUES ${values.map(() => '(?, ?, ?, ?, ?)').join(', ')}`,
+    `INSERT INTO categories (id, direction, name, icon, is_system, sort_order, search, created_at, updated_at)
+     VALUES ${values.map((v) => `(${v.map(() => '?').join(', ')})`).join(', ')}`,
     values.flat(),
   );
 }
