@@ -1,9 +1,8 @@
 import { Animated, View, useWindowDimensions } from 'react-native';
+import { splashSize } from '../../theme/brandMark';
 import { cover } from '../../theme/cover';
 import { Logo, Text } from '../../ui';
 
-/** The K on the phone's own splash screen (`imageWidth` in app.config.ts): the opening starts from that picture. */
-const SPLASH_LOGO = 120;
 /** How far the pages and the back cover show past the front one. */
 const EDGE = 5;
 export const SPINE = 12;
@@ -94,14 +93,15 @@ export function Book({ height, opening }: { height: number; opening?: BookOpenin
         style={[
           {
             position: 'absolute',
-            left: (width + SPINE - SPLASH_LOGO) / 2,
-            top: middle - SPLASH_LOGO / 2,
+            left: (width + SPINE - splashSize) / 2,
+            top: middle - splashSize / 2,
           },
           // Drawn at its splash size and scaled down, so it's sharp from the first frame.
-          { transform: [{ scale: opening ? zoom(opening.pullBack, 1, logo / SPLASH_LOGO) : logo / SPLASH_LOGO }] },
+          // The opening starts from the K on the phone's own splash screen, so it is drawn at that size.
+          { transform: [{ scale: opening ? zoom(opening.pullBack, 1, logo / splashSize) : logo / splashSize }] },
         ]}
       >
-        <Logo size={SPLASH_LOGO} />
+        <Logo size={splashSize} />
       </Animated.View>
       <Animated.View
         style={{

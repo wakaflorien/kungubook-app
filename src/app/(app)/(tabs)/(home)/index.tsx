@@ -3,8 +3,10 @@ import { ActionSheetIOS, Alert, Platform, Pressable, View } from 'react-native';
 import { env } from '../../../../config/env';
 import { accountSubtitle, accountTile } from '../../../../features/accounts/meta';
 import { useAccounts } from '../../../../features/accounts/useAccounts';
+import { ShortcutOffer } from '../../../../features/capture/ShortcutOffer';
 import { useCapture } from '../../../../features/capture/useCapture';
 import { useWaitingMessages } from '../../../../features/capture/useMessageInbox';
+import { ExpoGoBanner } from '../../../../features/security/ExpoGoBanner';
 import { SyncBanner } from '../../../../features/sync/SyncBanner';
 import { TransactionRow } from '../../../../features/transactions/TransactionRow';
 import { useTransactions } from '../../../../features/transactions/useTransactions';
@@ -29,6 +31,8 @@ function useAccountMenu() {
   const message = isQuietBook(profile?.email)
     ? 'This test book has no password, so signing out erases it for good.'
     : `${profile?.email ?? 'You'} will need the password to sign in again. Data saved on this phone is removed.`;
+  const leave = () =>
+    void signOut().catch(() => Alert.alert("Couldn't sign out", 'Close KunguBook, open it again and retry.'));
   return () => {
     if (Platform.OS === 'ios') {
       ActionSheetIOS.showActionSheetWithOptions(
@@ -40,13 +44,13 @@ function useAccountMenu() {
           cancelButtonIndex: 1,
         },
         (i) => {
-          if (i === 0) void signOut();
+          if (i === 0) leave();
         },
       );
     } else {
       Alert.alert('Sign out of KunguBook?', message, [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Sign out', style: 'destructive', onPress: () => void signOut() },
+        { text: 'Sign out', style: 'destructive', onPress: () => leave() },
       ]);
     }
   };
@@ -203,8 +207,10 @@ export default function HomeScreen() {
       <Text variant="sub" color="ink2" style={{ marginBottom: -t.space.s4 }}>
         {greeting()} · {longDate()}
       </Text>
+      <ExpoGoBanner />
       <SyncBanner />
       <WaitingMessages />
+      <ShortcutOffer />
       {isPending ? (
         <>
           <HeroSkeleton />

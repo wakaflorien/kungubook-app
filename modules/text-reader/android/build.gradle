@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.kungubook'
+version = '1.0.0'
+
+android {
+  namespace "app.kungubook.textreader"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // The bundled model: it works offline and nothing is downloaded or sent.
+  implementation 'com.google.mlkit:text-recognition:16.0.1'
+  implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
+}

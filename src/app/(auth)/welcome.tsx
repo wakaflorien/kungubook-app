@@ -7,6 +7,7 @@ import { Book, bookLogoCentre } from '../../features/first-run/Book';
 import { OPENING, settle } from '../../features/first-run/motion';
 import { isOpeningPending, skipOpening } from '../../features/first-run/opening';
 import { useStartBook } from '../../features/first-run/useStartBook';
+import { ExpoGoBanner } from '../../features/security/ExpoGoBanner';
 import { useReduceMotion } from '../../platform/useReduceMotion';
 import { useTheme } from '../../theme';
 import { Banner, Button, Text } from '../../ui';
@@ -49,6 +50,7 @@ export default function Welcome() {
           <Text variant="body" color="ink2">
             What you have, what you owe and who owes you. KunguBook can write down your MoMo and bank messages for you.
           </Text>
+          <ExpoGoBanner />
           {failure ? <Banner tone="danger" title="Couldn't start your book" body={failure} /> : null}
           <Button
             label="Start my book"

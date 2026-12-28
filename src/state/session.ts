@@ -5,6 +5,8 @@ import { resetLocalData } from '../config/data';
 import { initialStatus, type AppStatus } from '../lib/security/auto-lock';
 import { clearInbox } from '../features/capture/inbox';
 import { getJson, setJson } from '../lib/storage';
+import { DatabaseProblemError, type DatabaseProblem } from '../db/open';
+import { database } from '../platform/db';
 import { registerDevice } from '../platform/push';
 
 /** The first run (US-01): name, accounts, messages, PIN. */
@@ -37,6 +39,8 @@ interface SessionState {
   upgradeRequired: boolean;
   /** A new book's closed cover, shown over Home until its owner opens it. */
   coverClosed: boolean;
+  /** Set when the ledger can't be opened safely. The app shows only that until it's fixed. */
+  databaseProblem: DatabaseProblem | null;
 
   boot(): Promise<void>;
   signedIn(session: Session): Promise<void>;
@@ -61,8 +65,14 @@ export const useSession = create<SessionState>()((set, get) => ({
   biometricsEnabled: false,
   upgradeRequired: false,
   coverClosed: false,
+  databaseProblem: null,
 
   async boot() {
+    // Before anything reads or writes. Other errors aren't about safety; the first screen that reads tries again.
+    const databaseProblem = await database(kv).then(
+      () => null,
+      (e: unknown) => (e instanceof DatabaseProblemError ? e.problem : null),
+    );
     const [tokens, step, mode, profile, hasPin, biometrics] = await Promise.all([
       tokenStore.load(),
       kv.getItem(KEYS.step),
@@ -75,6 +85,7 @@ export const useSession = create<SessionState>()((set, get) => ({
     // Reminders used to be a step before the PIN: someone who stopped there carries on at the PIN.
     const saved = (step === 'reminders' ? 'pin' : step) as OnboardingStep;
     set({
+      databaseProblem,
       status: initialStatus({ hasTokens: !!tokens, onboarded, hasPin }),
       profile,
       step: !onboarded && ONBOARDING_STEPS.includes(saved) ? saved : 'profile',
@@ -137,12 +148,15 @@ export const useSession = create<SessionState>()((set, get) => ({
 
   async signOut() {
     await auth.signOut();
-    await Promise.all([pinLock.clear(), cache.wipe(), ...Object.values(KEYS).map((k) => kv.deleteItem(k))]);
+    // First and alone: if the file can't be deleted, the PIN must stay on it.
+    await cache.wipe();
+    await Promise.all([pinLock.clear(), ...Object.values(KEYS).map((k) => kv.deleteItem(k))]);
     // The database file is gone; the next read re-creates it and the next sign-in downloads everything again.
     resetLocalData();
     clearInbox();
     queryClient.clear();
     set({
+      databaseProblem: null,
       status: 'signedOut',
       profile: null,
       step: 'profile',

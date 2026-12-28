@@ -15,7 +15,7 @@ const KINDS: { label: string; icon: string; color: ColorName; kind?: 'out' | 'in
 /** Features that haven't shipped are listed (as "Soon") in mock and staging builds only, never in production. */
 const SHOW_SOON = env.appEnv !== 'production';
 
-/** Screen 10 · the + sheet. Expense, income and transfer open Quick add (11); "Paste a message" opens 14. The rest arrive in M3–M4 and v1.1. */
+/** Screen 10 · the + sheet. Expense, income and transfer open Quick add (11); the "Capture from" rows open 14, 14b, 16 and 24. */
 export default function AddSheet() {
   const router = useRouter();
   const t = useTheme();
@@ -82,6 +82,28 @@ export default function AddSheet() {
             }}
           />
           <ListRow
+            title="Read screenshots"
+            subtitle="Several payment messages at once"
+            tile={{ icon: 'image_search' }}
+            divider
+            navigates
+            onPress={() => {
+              router.back();
+              router.push('/capture/screenshots');
+            }}
+          />
+          <ListRow
+            title="Import a statement"
+            subtitle="CSV, Excel or PDF"
+            tile={{ icon: 'upload_file' }}
+            divider
+            navigates
+            onPress={() => {
+              router.back();
+              router.push('/import');
+            }}
+          />
+          <ListRow
             title="Record automatically"
             subtitle={`As messages arrive on this ${Platform.OS === 'ios' ? 'iPhone' : 'phone'}`}
             tile={{ icon: 'bolt' }}
@@ -93,20 +115,12 @@ export default function AddSheet() {
             }}
           />
           {SHOW_SOON ? (
-            <>
-              <ListRow
-                title="Import a statement"
-                subtitle="CSV, Excel or PDF · coming soon"
-                tile={{ icon: 'upload_file' }}
-                divider
-              />
-              <ListRow
-                title="Scan a receipt"
-                subtitle="Reads the total and the shop name · coming soon"
-                tile={{ icon: 'photo_camera' }}
-                divider
-              />
-            </>
+            <ListRow
+              title="Scan a receipt"
+              subtitle="Reads the total and the shop name · coming soon"
+              tile={{ icon: 'photo_camera' }}
+              divider
+            />
           ) : null}
         </Card>
       </View>

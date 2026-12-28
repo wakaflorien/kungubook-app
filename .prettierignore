@@ -5,3 +5,4 @@ coverage
 pnpm-lock.yaml
 src/api/schema.d.ts
 src/api/openapi.yaml
+modules/*/android/build

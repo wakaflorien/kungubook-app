@@ -29,6 +29,7 @@ import { AppState, Linking, LogBox, Platform, View } from 'react-native';
 import { queryClient } from '../config/api';
 import { ClosedCover } from '../features/first-run/ClosedCover';
 import { skipOpening, useOpeningPending } from '../features/first-run/opening';
+import { DatabaseProblemScreen } from '../features/security/DatabaseProblemScreen';
 import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
 import { useSession, type OnboardingStep } from '../state/session';
@@ -228,6 +229,7 @@ export default function RootLayout() {
     MaterialSymbolsRounded_500Medium_Filled,
   });
   const status = useSession((s) => s.status);
+  const databaseProblem = useSession((s) => s.databaseProblem);
 
   useEffect(() => {
     void useSession.getState().boot();
@@ -236,7 +238,8 @@ export default function RootLayout() {
   const ready = (fontsLoaded || !!fontError) && status !== 'booting';
   useEffect(() => {
     if (!ready) return;
-    if (useSession.getState().status !== 'signedOut') {
+    const session = useSession.getState();
+    if (session.status !== 'signedOut' || session.databaseProblem) {
       skipOpening();
       // Coming back: the splash screen melts into the lock screen instead of cutting to it.
       SplashScreen.setOptions({ fade: true, duration: 220 });
@@ -254,7 +257,7 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider appearance="system">
-        <Navigator />
+        {databaseProblem ? <DatabaseProblemScreen problem={databaseProblem} /> : <Navigator />}
       </ThemeProvider>
     </QueryClientProvider>
   );
