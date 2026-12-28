@@ -1,8 +1,9 @@
 import { useRouter } from 'expo-router';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ExpoGoBanner } from '../../features/security/ExpoGoBanner';
 import { useTheme } from '../../theme';
-import { Amount, Button, Card, Icon, Text, Tile } from '../../ui';
+import { Amount, Button, Card, Icon, LogoTile, Text } from '../../ui';
 
 const FEATURES = [
   { icon: 'lock', text: 'Private: protected by your PIN and Face ID' },
@@ -20,9 +21,10 @@ export default function Welcome() {
     <View style={{ flex: 1, backgroundColor: t.colors.bg, paddingTop: insets.top }}>
       <ScrollView contentContainerStyle={{ padding: t.space.s4, paddingTop: t.space.s8, gap: t.space.s6 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space.s3 }}>
-          <Tile icon="menu_book" tone="brand" />
+          <LogoTile size={40} />
           <Text variant="title3">KunguBook</Text>
         </View>
+        <ExpoGoBanner />
         <View style={{ gap: t.space.s3 }}>
           <Text variant="title1" accessibilityRole="header">
             Every franc in one place.

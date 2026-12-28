@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { AFTER_WRITE_MS, repos, requestSync } from '../../config/data';
 import { readInbox, removeFromInbox } from './inbox';
 import { recordReceived } from './received';
-import { useCapture, type ReadMessage } from './useCapture';
+import { useCapture, useScreenshots, type ReadMessage } from './useCapture';
 
 /** Messages the app won't record on its own, for the banner on Home. */
 export const useWaitingMessages = create<{ waiting: ReadMessage[] }>()(() => ({ waiting: [] }));
@@ -43,7 +43,12 @@ export function recordInbox(): Promise<void> {
 
 /** Call once a message has been saved, merged or discarded. Does nothing for a pasted one. */
 export function finishMessage() {
-  const id = useCapture.getState().read?.waitingId;
+  const read = useCapture.getState().read;
+  if (read?.screenshot) {
+    const hash = read.parsed.source_hash;
+    useScreenshots.setState((s) => ({ found: s.found.filter((m) => m.parsed.source_hash !== hash) }));
+  }
+  const id = read?.waitingId;
   if (!id) return;
   removeFromInbox(id);
   useWaitingMessages.setState((s) => ({ waiting: s.waiting.filter((m) => m.waitingId !== id) }));

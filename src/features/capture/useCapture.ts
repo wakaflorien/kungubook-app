@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { MessageCapture, TransactionDraft } from '../../db/repositories';
+import type { useRouter } from 'expo-router';
 import type { ParsedTxn } from '../../lib/parsers';
 
 export interface ReadMessage {
@@ -9,6 +10,8 @@ export interface ReadMessage {
   source?: MessageCapture['source'];
   /** The inbox file it came from, removed once it's saved or discarded. */
   waitingId?: string;
+  /** Read from a screenshot, so the form goes back to the list of the others. */
+  screenshot?: boolean;
 }
 
 interface CaptureState {
@@ -19,7 +22,20 @@ interface CaptureState {
 }
 
 export const useCapture = create<CaptureState>()(() => ({ read: null, draft: null }));
+/** The payments read from screenshots and not handled yet (14b). In memory only, like `read`. */
+export const useScreenshots = create<{ found: ReadMessage[] }>()(() => ({ found: [] }));
+
 export const clearCapture = () => useCapture.setState({ read: null, draft: null });
+
+/** Closes the form or the comparison: back to the screenshots while some are left, or else to the saved transaction. */
+export function leaveCapture(router: ReturnType<typeof useRouter>, savedId?: string) {
+  if (useCapture.getState().read?.screenshot && useScreenshots.getState().found.length) {
+    router.dismissTo('/capture/screenshots');
+    return;
+  }
+  router.dismissAll();
+  if (savedId) router.push(`/transactions/${savedId}`);
+}
 
 /** What to save with the transaction. The balance only makes sense in the account's own currency. */
 export function messageCapture({ text, parsed, source }: ReadMessage, accountCurrency: string): MessageCapture {

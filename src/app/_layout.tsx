@@ -26,11 +26,13 @@ import * as SystemUI from 'expo-system-ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, LogBox, Platform, View } from 'react-native';
 import { queryClient } from '../config/api';
+import { DatabaseProblemScreen } from '../features/security/DatabaseProblemScreen';
 import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
 import { useSession, type OnboardingStep } from '../state/session';
 import { ThemeProvider, useTheme } from '../theme';
-import { Button, EmptyState, Icon, SnackbarHost } from '../ui';
+import { brandMark, splashSize } from '../theme/brandMark';
+import { Button, EmptyState, Logo, SnackbarHost } from '../ui';
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -97,12 +99,12 @@ function PrivacyCover() {
         left: 0,
         right: 0,
         bottom: 0,
-        backgroundColor: t.colors.navy,
+        backgroundColor: t.scheme === 'dark' ? brandMark.forestDark : brandMark.forest,
         alignItems: 'center',
         justifyContent: 'center',
       }}
     >
-      <Icon name="menu_book" size={56} color="onNavy" />
+      <Logo size={splashSize} />
     </View>
   );
 }
@@ -201,6 +203,7 @@ export default function RootLayout() {
     MaterialSymbolsRounded_500Medium_Filled,
   });
   const status = useSession((s) => s.status);
+  const databaseProblem = useSession((s) => s.databaseProblem);
 
   useEffect(() => {
     void useSession.getState().boot();
@@ -216,7 +219,7 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider appearance="system">
-        <Navigator />
+        {databaseProblem ? <DatabaseProblemScreen problem={databaseProblem} /> : <Navigator />}
       </ThemeProvider>
     </QueryClientProvider>
   );
