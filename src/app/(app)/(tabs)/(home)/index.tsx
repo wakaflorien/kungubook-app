@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { ActionSheetIOS, Alert, Platform, Pressable, View } from 'react-native';
 import { env } from '../../../../config/env';
-import { accountSubtitle, accountTile } from '../../../../features/accounts/meta';
+import { Balance, BalanceToggle } from '../../../../features/accounts/Balance';
 import { useAccounts } from '../../../../features/accounts/useAccounts';
 import { ShortcutOffer } from '../../../../features/capture/ShortcutOffer';
 import { useCapture } from '../../../../features/capture/useCapture';
@@ -11,9 +11,11 @@ import { SyncBanner } from '../../../../features/sync/SyncBanner';
 import { TransactionRow } from '../../../../features/transactions/TransactionRow';
 import { useTransactions } from '../../../../features/transactions/useTransactions';
 import { isQuietBook } from '../../../../lib/first-run/quiet-book';
+import { formatMoney } from '../../../../lib/money';
+import { useBalances } from '../../../../state/balances';
 import { greetingName, useSession } from '../../../../state/session';
 import { useTheme } from '../../../../theme';
-import { Amount, Banner, Button, Card, EmptyState, Icon, ListRow, Screen, SectionHeader, Text } from '../../../../ui';
+import { Banner, Button, Card, EmptyState, Icon, Screen, SectionHeader, Text } from '../../../../ui';
 import { HeaderActions } from '../../../../ui/nativeHeader';
 
 function greeting(now = new Date()) {
@@ -56,30 +58,39 @@ function useAccountMenu() {
   };
 }
 
+/**
+ * The total, hidden until the eye is tapped. The card opens Accounts, where each balance is listed.
+ * The eye sits beside the card's button, not inside it, so screen readers reach both.
+ */
 function HeroCard({ total, count, currency }: { total: number; count: number; currency: string }) {
   const t = useTheme();
   const router = useRouter();
+  const shown = useBalances((s) => s.shown);
+  const from = count === 0 ? 'No accounts in the total' : `From ${count} ${count === 1 ? 'account' : 'accounts'}`;
   return (
-    <Card
-      variant="hero"
-      accessibilityLabel={`Total balance, ${count} accounts`}
-      onPress={() => router.push('/accounts')}
-    >
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text variant="label" color="onNavy2">
+    <View>
+      <Card
+        variant="hero"
+        accessibilityLabel={`Total balance, ${shown ? formatMoney(total, currency) : 'hidden'}. ${from}. Opens accounts`}
+        onPress={() => router.push('/accounts')}
+      >
+        <Text variant="label" color="onNavy2" style={{ paddingRight: 44 }}>
           Total balance
         </Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-          <Text variant="sub" color="onNavy2" style={{ fontSize: 15 }}>
-            {count} {count === 1 ? 'account' : 'accounts'}
+        <View style={{ marginTop: t.space.s3 }}>
+          <Balance value={total} currency={currency} variant="hero" color="onNavy" />
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: t.space.s3 }}>
+          <Text variant="sub" color="onNavy2" style={{ flexShrink: 1 }}>
+            {from}
           </Text>
           <Icon name="chevron_right" size={20} color="onNavy2" />
         </View>
+      </Card>
+      <View style={{ position: 'absolute', top: t.space.s2, right: t.space.s2 }}>
+        <BalanceToggle color="onNavy2" pressedColor="navy2" />
       </View>
-      <View style={{ marginTop: t.space.s3 }}>
-        <Amount value={total} currency={currency} variant="hero" color="onNavy" />
-      </View>
-    </Card>
+    </View>
   );
 }
 
@@ -235,47 +246,22 @@ export default function HomeScreen() {
         </Card>
       ) : data ? (
         <>
-          <HeroCard total={data.total.amount} currency={data.total.currency} count={data.data.length} />
-          <View style={{ gap: t.space.s3 }}>
-            <SectionHeader
-              title="Accounts"
-              action={
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => router.push('/accounts')}
-                  style={{ minHeight: 44, justifyContent: 'center' }}
-                >
-                  <Text variant="row" color="brand" style={{ fontFamily: t.type.title3.fontFamily }}>
-                    See all
-                  </Text>
-                </Pressable>
-              }
+          {data.data.length ? (
+            <HeroCard
+              total={data.total.amount}
+              currency={data.total.currency}
+              count={data.data.filter((a) => a.include_in_total).length}
             />
-            {data.data.length ? (
-              <Card variant="flush">
-                {data.data.map((a, i) => (
-                  <ListRow
-                    key={a.id}
-                    divider={i > 0}
-                    title={a.name ?? ''}
-                    subtitle={accountSubtitle(a)}
-                    tile={accountTile(a)}
-                    end={<Amount value={a.balance} currency={a.currency} />}
-                    onPress={() => router.push(`/accounts/${a.id}`)}
-                  />
-                ))}
-              </Card>
-            ) : (
-              <Card>
-                <EmptyState
-                  icon="account_balance_wallet"
-                  title="Add your first account"
-                  body="Mobile money, bank, card or cash: add where you keep money to see your total here."
-                  action={{ label: 'Add account', onPress: () => router.push('/accounts/new') }}
-                />
-              </Card>
-            )}
-          </View>
+          ) : (
+            <Card>
+              <EmptyState
+                icon="account_balance_wallet"
+                title="Add your first account"
+                body="Mobile money, bank, card or cash: add where you keep money to see your total here."
+                action={{ label: 'Add account', onPress: () => router.push('/accounts/new') }}
+              />
+            </Card>
+          )}
           <Recent />
         </>
       ) : null}

@@ -1,13 +1,11 @@
 import { useRouter } from 'expo-router';
-import { View } from 'react-native';
+import { Balance, BalanceHeading } from '../../../features/accounts/Balance';
 import { accountSubtitle, accountTile } from '../../../features/accounts/meta';
 import { useAccounts } from '../../../features/accounts/useAccounts';
-import { useTheme } from '../../../theme';
-import { Amount, Badge, Card, EmptyState, HeaderActions, ListRow, Screen, Text } from '../../../ui';
+import { Badge, Card, EmptyState, HeaderActions, ListRow, Screen } from '../../../ui';
 
 /** Screen 31 · Accounts (US-04). */
 export default function AccountsScreen() {
-  const t = useTheme();
   const router = useRouter();
   const { data, refetch, isRefetching } = useAccounts();
   const accounts = data?.data ?? [];
@@ -19,12 +17,11 @@ export default function AccountsScreen() {
         right={[{ sf: 'plus', icon: 'add', label: 'Add account', onPress: () => router.push('/accounts/new') }]}
       />
       {data ? (
-        <View style={{ gap: t.space.s2 }}>
-          <Text variant="sub" color="ink2">
-            Total in {totalCount} {totalCount === 1 ? 'account' : 'accounts'}
-          </Text>
-          <Amount value={data.total.amount} currency={data.total.currency} variant="hero" />
-        </View>
+        <BalanceHeading
+          label={`Total in ${totalCount} ${totalCount === 1 ? 'account' : 'accounts'}`}
+          value={data.total.amount}
+          currency={data.total.currency}
+        />
       ) : null}
 
       {accounts.length ? (
@@ -38,7 +35,7 @@ export default function AccountsScreen() {
                 title={a.name ?? ''}
                 subtitle={accountSubtitle(a)}
                 tile={accountTile(a)}
-                end={<Amount value={a.balance} currency={a.currency} />}
+                end={<Balance value={a.balance} currency={a.currency} />}
                 note={
                   mismatch ? (
                     <Badge label="Check balance" tone="warn" icon="error" />
