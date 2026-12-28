@@ -10,7 +10,7 @@ import { Banner, Button, FlowScreen, Input, Text } from '../../ui';
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-/** Screen 21 · Create account (step 1 of 6). */
+/** Screen 21 · Create account (before the five setup steps). */
 export default function SignUp() {
   const router = useRouter();
   const signedIn = useSession((s) => s.signedIn);
@@ -46,7 +46,6 @@ export default function SignUp() {
     <FlowScreen
       title="Create account"
       onBack={() => router.back()}
-      stepper={{ step: 1, total: 6, label: 'Account' }}
       footer={<Button label="Continue" block loading={busy} disabled={!valid} onPress={submit} />}
     >
       <SocialButtons onSession={done} onError={setFailure} disabled={busy} />

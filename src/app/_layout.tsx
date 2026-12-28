@@ -16,6 +16,7 @@ import {
   DefaultTheme,
   ThemeProvider as NavigationThemeProvider,
   Stack,
+  usePathname,
   useRootNavigationState,
   useRouter,
   useSegments,
@@ -26,6 +27,8 @@ import * as SystemUI from 'expo-system-ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, LogBox, Platform, View } from 'react-native';
 import { queryClient } from '../config/api';
+import { ClosedCover } from '../features/first-run/ClosedCover';
+import { skipOpening, useOpeningPending } from '../features/first-run/opening';
 import { DatabaseProblemScreen } from '../features/security/DatabaseProblemScreen';
 import { useSyncLoop } from '../features/sync/useSyncLoop';
 import { createAutoLock } from '../lib/security/auto-lock';
@@ -52,6 +55,7 @@ function useStatusRoute() {
   const status = useSession((s) => s.status);
   const step = useSession((s) => s.step);
   const segments = useSegments();
+  const pathname = usePathname();
   const router = useRouter();
   const ready = !!useRootNavigationState()?.key;
   const routedFor = useRef<string | null>(null);
@@ -62,6 +66,8 @@ function useStatusRoute() {
     // and also whenever the user ends up outside the allowed group.
     if (routedFor.current !== status || segments[0] !== GROUP[status]) {
       routedFor.current = status;
+      // Already there on a cold start: replacing it would slide a second copy in over the opening.
+      if (segments[0] === GROUP[status] && pathname === target(status, step)) return;
       router.replace(target(status, step));
     }
     // Only react to status and group changes, not to every step change inside onboarding.
@@ -147,6 +153,8 @@ function Navigator() {
   const t = useTheme();
   const status = useSession((s) => s.status);
   const upgradeRequired = useSession((s) => s.upgradeRequired);
+  const coverClosed = useSession((s) => s.coverClosed) && status === 'ready';
+  const onSplash = useOpeningPending();
   useStatusRoute();
   const covered = useAutoLockAndCover();
 
@@ -179,23 +187,41 @@ function Navigator() {
     };
   }, [t]);
 
+  const statusBar = t.scheme === 'dark' || coverClosed || onSplash ? 'light' : 'dark';
+
   return (
     <NavigationThemeProvider value={navigationTheme}>
-      <StatusBar style={t.scheme === 'dark' ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.bg } }}>
+      <StatusBar style={statusBar} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: t.colors.bg },
+          // On Android a screen without its own style can fall back to white icons, whatever the theme.
+          statusBarStyle: Platform.OS === 'android' ? statusBar : undefined,
+        }}
+      >
         <Stack.Protected guard={status === 'signedOut'}>
-          <Stack.Screen name="(auth)" />
+          {/* On a cold start Welcome takes over from the splash screen in place, with no slide. */}
+          <Stack.Screen name="(auth)" options={{ animation: onSplash ? 'none' : 'default' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'onboarding'}>
-          <Stack.Screen name="(onboarding)" />
+          {/* The same book on both sides, so it stays put while the page around it changes. */}
+          <Stack.Screen name="(onboarding)" options={{ animation: 'fade' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'locked'}>
           <Stack.Screen name="(locked)" options={{ animation: 'fade' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'ready'}>
-          <Stack.Screen name="(app)" options={{ animation: 'fade' }} />
+          <Stack.Screen
+            name="(app)"
+            options={{
+              animation: 'fade',
+              statusBarStyle: Platform.OS === 'android' ? statusBar : coverClosed ? 'light' : 'auto',
+            }}
+          />
         </Stack.Protected>
       </Stack>
+      {coverClosed ? <ClosedCover /> : null}
       <SnackbarHost />
       {upgradeRequired ? <UpgradeRequired /> : null}
       {covered ? <PrivacyCover /> : null}
@@ -221,7 +247,19 @@ export default function RootLayout() {
 
   const ready = (fontsLoaded || !!fontError) && status !== 'booting';
   useEffect(() => {
-    if (ready) void SplashScreen.hideAsync();
+    if (!ready) return;
+    const session = useSession.getState();
+    if (session.status !== 'signedOut' || session.databaseProblem) {
+      skipOpening();
+      // Coming back: the splash screen melts into the lock screen instead of cutting to it.
+      SplashScreen.setOptions({ fade: true, duration: 220 });
+      void SplashScreen.hideAsync();
+      return;
+    }
+    // Welcome hides the splash screen itself, once its opening is measured and ready to take over.
+    // If something else opened (a password-reset link), don't leave the splash up.
+    const id = setTimeout(() => void SplashScreen.hideAsync(), 1200);
+    return () => clearTimeout(id);
   }, [ready]);
 
   if (!ready) return null;

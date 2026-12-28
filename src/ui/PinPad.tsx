@@ -1,6 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Pressable, View } from 'react-native';
+import { useReduceMotion } from '../platform/useReduceMotion';
 import { useTheme } from '../theme';
 import { Icon } from './Icon';
 import { Text } from './Text';
@@ -19,6 +20,45 @@ export interface PinPadProps {
 }
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
+
+/** One digit: a small lozenge, like the ones on the book's cover. It fills from its centre as the key goes down. */
+function PinDot({ filled }: { filled: boolean }) {
+  const t = useTheme();
+  const reduce = useReduceMotion();
+  const [fill] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const run = Animated.timing(fill, {
+      toValue: filled ? 1 : 0,
+      duration: filled ? 120 : 80,
+      useNativeDriver: true,
+    });
+    run.start();
+    return () => run.stop();
+  }, [filled, fill]);
+  return (
+    <View
+      style={{
+        width: 14,
+        height: 14,
+        borderRadius: 2,
+        transform: [{ rotate: '45deg' }],
+        borderWidth: 2,
+        borderColor: filled ? t.colors.brand : t.colors.ink,
+      }}
+    >
+      <Animated.View
+        style={{
+          flex: 1,
+          backgroundColor: t.colors.brand,
+          opacity: fill,
+          transform: reduce
+            ? undefined
+            : [{ scale: fill.interpolate({ inputRange: [0, 1], outputRange: [0.2, 1.1] }) }],
+        }}
+      />
+    </View>
+  );
+}
 
 /** PIN dots and a 3×4 keypad with 64px round keys (screens 26, 27). */
 export function PinPad({ value, length = 4, onChange, biometric, disabled, message, shakeKey }: PinPadProps) {
@@ -110,17 +150,7 @@ export function PinPad({ value, length = 4, onChange, biometric, disabled, messa
         }}
       >
         {Array.from({ length }, (_, i) => (
-          <View
-            key={i}
-            style={{
-              width: 14,
-              height: 14,
-              borderRadius: 7,
-              borderWidth: 2,
-              borderColor: t.colors.ink,
-              backgroundColor: i < value.length ? t.colors.ink : 'transparent',
-            }}
-          />
+          <PinDot key={i} filled={i < value.length} />
         ))}
       </Animated.View>
       <Text

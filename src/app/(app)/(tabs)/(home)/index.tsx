@@ -10,6 +10,7 @@ import { ExpoGoBanner } from '../../../../features/security/ExpoGoBanner';
 import { SyncBanner } from '../../../../features/sync/SyncBanner';
 import { TransactionRow } from '../../../../features/transactions/TransactionRow';
 import { useTransactions } from '../../../../features/transactions/useTransactions';
+import { isQuietBook } from '../../../../lib/first-run/quiet-book';
 import { formatMoney } from '../../../../lib/money';
 import { useBalances } from '../../../../state/balances';
 import { greetingName, useSession } from '../../../../state/session';
@@ -29,7 +30,9 @@ function longDate(now = new Date()) {
 /** Account menu (Settings arrives in M6): a native action sheet on iOS, a Material dialog on Android. */
 function useAccountMenu() {
   const { profile, signOut } = useSession();
-  const message = `${profile?.email ?? 'You'} will need the password to sign in again. Data saved on this phone is removed.`;
+  const message = isQuietBook(profile?.email)
+    ? 'This test book has no password, so signing out erases it for good.'
+    : `${profile?.email ?? 'You'} will need the password to sign in again. Data saved on this phone is removed.`;
   const leave = () =>
     void signOut().catch(() => Alert.alert("Couldn't sign out", 'Close KunguBook, open it again and retry.'));
   return () => {

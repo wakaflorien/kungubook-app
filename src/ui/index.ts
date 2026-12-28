@@ -27,7 +27,7 @@ export { SearchBar } from './SearchBar';
 export type { InputProps } from './Input';
 export { Select } from './Select';
 export type { SelectOption } from './Select';
-export { FlowScreen, Stepper } from './FlowScreen';
+export { FlowScreen } from './FlowScreen';
 export { PinPad } from './PinPad';
 export { Banner } from './Banner';
 export { MoneyInput, amountFromText, formatAmountText, textFromAmount } from './MoneyInput';

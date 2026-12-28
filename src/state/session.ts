@@ -9,11 +9,11 @@ import { DatabaseProblemError, type DatabaseProblem } from '../db/open';
 import { database } from '../platform/db';
 import { registerDevice } from '../platform/push';
 
-/** Onboarding steps after sign-up (US-01). Step 1 is the sign-up screen itself. */
-export const ONBOARDING_STEPS = ['profile', 'accounts', 'reminders', 'capture', 'pin'] as const;
+/** The first run (US-01): name, accounts, messages, PIN. */
+export const ONBOARDING_STEPS = ['profile', 'accounts', 'capture', 'pin'] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
-/** "Step N of 6" for a step. */
-export const stepNumber = (step: OnboardingStep) => ONBOARDING_STEPS.indexOf(step) + 2;
+/** "Step N of 4" for a step. */
+export const stepNumber = (step: OnboardingStep) => ONBOARDING_STEPS.indexOf(step) + 1;
 
 export interface Profile {
   name: string;
@@ -37,6 +37,8 @@ interface SessionState {
   mode: OnboardingMode;
   biometricsEnabled: boolean;
   upgradeRequired: boolean;
+  /** A new book's closed cover, shown over Home until its owner opens it. */
+  coverClosed: boolean;
   /** Set when the ledger can't be opened safely. The app shows only that until it's fixed. */
   databaseProblem: DatabaseProblem | null;
 
@@ -46,6 +48,7 @@ interface SessionState {
   goToStep(step: OnboardingStep): Promise<void>;
   /** Saves the PIN (and biometrics choice) and opens Home. Also used by Forgot PIN. */
   finishWithPin(pin: string, biometrics: boolean): Promise<void>;
+  openCover(): void;
   setBiometrics(enabled: boolean): Promise<void>;
   lock(): void;
   unlock(): void;
@@ -61,6 +64,7 @@ export const useSession = create<SessionState>()((set, get) => ({
   mode: 'new',
   biometricsEnabled: false,
   upgradeRequired: false,
+  coverClosed: false,
   databaseProblem: null,
 
   async boot() {
@@ -78,11 +82,13 @@ export const useSession = create<SessionState>()((set, get) => ({
       kv.getItem(KEYS.biometrics),
     ]);
     const onboarded = step === 'done';
+    // Reminders used to be a step before the PIN: someone who stopped there carries on at the PIN.
+    const saved = (step === 'reminders' ? 'pin' : step) as OnboardingStep;
     set({
       databaseProblem,
       status: initialStatus({ hasTokens: !!tokens, onboarded, hasPin }),
       profile,
-      step: !onboarded && ONBOARDING_STEPS.includes(step as OnboardingStep) ? (step as OnboardingStep) : 'profile',
+      step: !onboarded && ONBOARDING_STEPS.includes(saved) ? saved : 'profile',
       mode: mode === 'returning' ? 'returning' : 'new',
       biometricsEnabled: biometrics === '1',
     });
@@ -113,11 +119,16 @@ export const useSession = create<SessionState>()((set, get) => ({
   },
 
   async finishWithPin(pin, biometrics) {
+    const newBook = get().status === 'onboarding' && get().mode === 'new';
     await pinLock.setPin(pin);
     await kv.setItem(KEYS.biometrics, biometrics ? '1' : '0');
     await kv.setItem(KEYS.step, 'done');
-    set({ biometricsEnabled: biometrics, status: 'ready' });
+    set({ biometricsEnabled: biometrics, status: 'ready', coverClosed: newBook });
     void registerDevice(api, kv).catch(() => undefined);
+  },
+
+  openCover() {
+    set({ coverClosed: false });
   },
 
   async setBiometrics(enabled) {
@@ -126,7 +137,7 @@ export const useSession = create<SessionState>()((set, get) => ({
   },
 
   lock() {
-    if (get().status === 'ready') set({ status: 'locked' });
+    if (get().status === 'ready') set({ status: 'locked', coverClosed: false });
   },
 
   unlock() {
@@ -151,6 +162,7 @@ export const useSession = create<SessionState>()((set, get) => ({
       step: 'profile',
       mode: 'new',
       biometricsEnabled: false,
+      coverClosed: false,
     });
   },
 }));

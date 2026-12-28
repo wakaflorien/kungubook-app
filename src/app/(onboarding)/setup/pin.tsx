@@ -1,16 +1,22 @@
 import { Alert } from 'react-native';
 import { CreatePin } from '../../../features/security/CreatePin';
-import { stepNumber, useSession } from '../../../state/session';
+import { isQuietBook } from '../../../lib/first-run/quiet-book';
+import { useSession } from '../../../state/session';
 
-/** Screen 26 · Lock KunguBook (step 6 of 6). After a sign-in on a new phone, the only step. */
+/** Screen 26 · Lock your book (step 4 of 4). After a sign-in on a new phone, the only step. */
 export default function SetupPin() {
-  const { mode, finishWithPin, signOut } = useSession();
+  const { mode, profile, finishWithPin, signOut } = useSession();
   const returning = mode === 'returning';
+  const wayBack = isQuietBook(profile?.email)
+    ? "Pick one you'll remember, because this test build can't reset it."
+    : 'If you forget it, your account password gets you back in.';
 
   return (
     <CreatePin
       title="Lock KunguBook"
-      stepper={returning ? undefined : { step: stepNumber('pin'), total: 6, label: 'Security' }}
+      heading="Lock your book"
+      hint={`Choose a 4-digit PIN. ${wayBack}`}
+      step={returning ? undefined : 'pin'}
       onClose={
         returning
           ? () =>

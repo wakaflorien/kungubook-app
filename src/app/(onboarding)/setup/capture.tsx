@@ -1,17 +1,41 @@
 import { useRouter } from 'expo-router';
-import { View } from 'react-native';
-import { stepNumber, useSession } from '../../../state/session';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, Pressable, View, useWindowDimensions } from 'react-native';
+import { useAccounts } from '../../../features/accounts/useAccounts';
+import { settle } from '../../../features/first-run/motion';
+import { StepScreen } from '../../../features/first-run/StepScreen';
+import { haptic } from '../../../platform/haptics';
+import { useReduceMotion } from '../../../platform/useReduceMotion';
+import { useSession } from '../../../state/session';
 import { useTheme } from '../../../theme';
-import { Button, Card, FlowScreen, ListRow, Text, Tile } from '../../../ui';
+import { Amount, Button, Card, Text, Tile } from '../../../ui';
+
+/** Sample messages with made-up people. `parts`: the amount and the name are the words that move. */
+const MOMO = {
+  from: 'MTN MoMo',
+  parts: ['', '1,500 RWF', ' transferred to ', 'Jean Bosco MUGABO', ' at 2026-11-17 09:34. Fee: 100 RWF.'],
+  who: 'Jean Bosco Mugabo',
+  where: 'MTN MoMo, 17 Nov',
+  amount: 1500,
+};
+const BANK = {
+  from: 'your bank',
+  parts: ['Your account ****5521 has been debited ', 'RWF 152,500', ' on 18-Oct-2026 at ', 'LOAN REPAYMENT', '.'],
+  who: 'Loan repayment',
+  where: 'Bank account, 18 Oct',
+  amount: 152_500,
+};
 
 /**
- * Step 5 of 6 · Capture: a tip (App Flow §1). Recording automatically needs accounts and a signed-in app, so it's
- * set up later from + (screens 24 and 24b, capture/automatic).
+ * Step 3 of 4 · Messages: shows what a payment message turns into. Nothing to set up here: recording automatically
+ * is offered later from +, when there's a payment to record.
  */
 export default function Capture() {
-  const t = useTheme();
   const router = useRouter();
   const goToStep = useSession((s) => s.goToStep);
+  const accounts = useAccounts().data?.data ?? [];
+  const hasMomo = accounts.some((a) => a.type === 'mobile_money');
+  const sample = !hasMomo && accounts.some((a) => a.type === 'bank') ? BANK : MOMO;
 
   const next = async () => {
     await goToStep('pin');
@@ -19,34 +43,122 @@ export default function Capture() {
   };
 
   return (
-    <FlowScreen
-      title="Capture"
-      onBack={() => router.back()}
-      stepper={{ step: stepNumber('capture'), total: 6, label: 'Capture' }}
-      footer={<Button label="Continue" block onPress={next} />}
+    <StepScreen
+      step="capture"
+      title="Paste it, don't type it"
+      footer={<Button label="Continue" block onPress={() => void next()} />}
     >
-      <View style={{ alignItems: 'center', gap: t.space.s3, paddingTop: t.space.s4 }}>
-        <Tile icon="bolt" tone="brand" size={72} round />
-        <Text variant="title2" accessibilityRole="header" style={{ textAlign: 'center' }}>
-          Let your messages do the typing
-        </Text>
-        <Text variant="body" color="ink2" style={{ textAlign: 'center' }}>
-          Tap + at any time to bring in money you already moved.
-        </Text>
-      </View>
-      <Card variant="flush">
-        <ListRow title="Paste a message" subtitle="MoMo, Airtel or bank SMS" tile={{ icon: 'content_paste' }} />
-        <ListRow
-          divider
-          title="Record automatically"
-          subtitle="Set it up from + once you're in"
-          tile={{ icon: 'bolt' }}
-        />
-        <ListRow divider title="Import a statement" subtitle="CSV, Excel or PDF" tile={{ icon: 'upload_file' }} />
-      </Card>
-      <Text variant="sub" color="ink2">
-        Message text stays on your phone. Only the amount, date and account are saved.
+      <MessageToLine sample={sample} />
+      <Text variant="body" color="ink2">
+        Once your book is open, tap + and paste a MoMo or bank message. You can also have new ones recorded
+        automatically.
       </Text>
-    </FlowScreen>
+      <Text variant="sub" color="ink2">
+        The message itself stays on your phone. Only the payment is saved: amount, date, name, account, balance and
+        reference.
+      </Text>
+    </StepScreen>
+  );
+}
+
+function MessageToLine({ sample }: { sample: typeof MOMO }) {
+  const t = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const reduce = useReduceMotion();
+  const [write] = useState(() => new Animated.Value(0));
+
+  const running = useRef<Animated.CompositeAnimation | null>(null);
+
+  const play = useCallback(
+    (delay: number) => {
+      write.setValue(0);
+      running.current = Animated.timing(write, {
+        toValue: 1,
+        duration: reduce ? 0 : 420,
+        delay: reduce ? 0 : delay,
+        easing: settle,
+        useNativeDriver: true,
+      });
+      running.current.start();
+    },
+    [reduce, write],
+  );
+
+  useEffect(() => {
+    if (reduce === null) return;
+    // Long enough to see the message first, once the screen has slid in.
+    play(620);
+    return () => running.current?.stop();
+  }, [reduce, play]);
+
+  const replay = () => {
+    haptic.tick();
+    play(0);
+  };
+
+  // The words leave the message above and land on their place in the line.
+  const from = (x: number, y: number) => ({
+    opacity: write.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 1, 1] }),
+    transform: [
+      { translateX: write.interpolate({ inputRange: [0, 1], outputRange: [x, 0] }) },
+      { translateY: write.interpolate({ inputRange: [0, 1], outputRange: [y, 0] }) },
+    ],
+  });
+  const later = { opacity: write.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 0, 1] }) };
+  const marked = { fontFamily: t.type.title3.fontFamily, color: t.colors.brandStrong };
+
+  return (
+    <View style={{ gap: t.space.s3 }}>
+      <View style={{ gap: 6 }}>
+        <Text variant="sub" color="ink2">
+          Example from {sample.from}.{reduce === false ? ' Tap to replay.' : ''}
+        </Text>
+        <Pressable
+          accessibilityRole={reduce === false ? 'button' : 'text'}
+          disabled={reduce !== false}
+          onPress={replay}
+          style={({ pressed }) => ({
+            backgroundColor: pressed ? t.colors.brandSoft : t.colors.surface2,
+            borderRadius: t.radius.lg,
+            borderBottomLeftRadius: 5,
+            paddingVertical: 11,
+            paddingHorizontal: 14,
+            maxWidth: 330,
+          })}
+        >
+          <Text variant="row">
+            {sample.parts.map((part, i) => (
+              <Text key={i} variant="row" style={i % 2 ? marked : undefined}>
+                {part}
+              </Text>
+            ))}
+          </Text>
+        </Pressable>
+      </View>
+      <Card>
+        <View
+          accessible
+          accessibilityLabel={`Becomes: ${sample.who}, out, ${sample.amount} RWF, ${sample.where}`}
+          style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: t.space.s3 }}
+        >
+          <Animated.View style={later}>
+            <Tile icon="north_east" tone="out" />
+          </Animated.View>
+          <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 130 * Math.max(1, fontScale), gap: 2 }}>
+            <Animated.View style={from(20, -70)}>
+              <Text variant="row">{sample.who}</Text>
+            </Animated.View>
+            <Animated.View style={later}>
+              <Text variant="sub" color="ink2">
+                {sample.where}
+              </Text>
+            </Animated.View>
+          </View>
+          <Animated.View style={from(-170, -90)}>
+            <Amount value={sample.amount} kind="out" arrow={false} />
+          </Animated.View>
+        </View>
+      </Card>
+    </View>
   );
 }

@@ -83,7 +83,7 @@ export function Button({
           <Text
             variant="row"
             color={fg}
-            style={{ fontFamily: t.type.title3.fontFamily, fontSize: size === 'sm' ? 15 : 16 }}
+            style={{ fontFamily: t.type.title3.fontFamily, fontSize: size === 'sm' ? 15 : 16, textAlign: 'center' }}
           >
             {label}
           </Text>

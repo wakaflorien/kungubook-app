@@ -8,7 +8,10 @@ import type { KeyValueStore } from '../lib/storage';
 
 const DEVICE_ID_KEY = 'device.id';
 
-/** Asks for permission to send notifications (screen 25). True when allowed. */
+/**
+ * Asks for permission to send notifications (screen 25). True when allowed. To be called when someone adds their first
+ * loan or due date, never during the first run.
+ */
 export async function requestNotificationPermission(): Promise<boolean> {
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) return true;
