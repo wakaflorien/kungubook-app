@@ -3,7 +3,7 @@ import { CreatePin } from '../../../features/security/CreatePin';
 import { isQuietBook } from '../../../lib/first-run/quiet-book';
 import { useSession } from '../../../state/session';
 
-/** Screen 26 · Lock your book (step 5 of 5). After a sign-in on a new phone, the only step. */
+/** Screen 26 · Lock your book (step 4 of 4). After a sign-in on a new phone, the only step. */
 export default function SetupPin() {
   const { mode, profile, finishWithPin, signOut } = useSession();
   const returning = mode === 'returning';

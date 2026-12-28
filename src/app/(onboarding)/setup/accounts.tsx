@@ -79,7 +79,7 @@ function RowAmount({
 
 const BANKS = providerOptions('bank');
 
-/** Screen 23 · Where is your money today? (step 2 of 5): today's balance for the usual places, or add any account. */
+/** Screen 23 · Where is your money today? (step 2 of 4): today's balance for the usual places, or add any account. */
 export default function Accounts() {
   const t = useTheme();
   const router = useRouter();

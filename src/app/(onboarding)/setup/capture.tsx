@@ -27,7 +27,7 @@ const BANK = {
 };
 
 /**
- * Step 3 of 5 · Messages: shows what a payment message turns into. Nothing to set up here: recording automatically
+ * Step 3 of 4 · Messages: shows what a payment message turns into. Nothing to set up here: recording automatically
  * is offered later from +, when there's a payment to record.
  */
 export default function Capture() {
@@ -38,8 +38,8 @@ export default function Capture() {
   const sample = !hasMomo && accounts.some((a) => a.type === 'bank') ? BANK : MOMO;
 
   const next = async () => {
-    await goToStep('reminders');
-    router.push('/setup/reminders');
+    await goToStep('pin');
+    router.push('/setup/pin');
   };
 
   return (

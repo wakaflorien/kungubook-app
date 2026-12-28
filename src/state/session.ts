@@ -7,10 +7,10 @@ import { clearInbox } from '../features/capture/inbox';
 import { getJson, setJson } from '../lib/storage';
 import { registerDevice } from '../platform/push';
 
-/** The first run (US-01): name, accounts, messages, reminders, PIN. */
-export const ONBOARDING_STEPS = ['profile', 'accounts', 'capture', 'reminders', 'pin'] as const;
+/** The first run (US-01): name, accounts, messages, PIN. */
+export const ONBOARDING_STEPS = ['profile', 'accounts', 'capture', 'pin'] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
-/** "Step N of 5" for a step. */
+/** "Step N of 4" for a step. */
 export const stepNumber = (step: OnboardingStep) => ONBOARDING_STEPS.indexOf(step) + 1;
 
 export interface Profile {
@@ -72,10 +72,12 @@ export const useSession = create<SessionState>()((set, get) => ({
       kv.getItem(KEYS.biometrics),
     ]);
     const onboarded = step === 'done';
+    // Reminders used to be a step before the PIN: someone who stopped there carries on at the PIN.
+    const saved = (step === 'reminders' ? 'pin' : step) as OnboardingStep;
     set({
       status: initialStatus({ hasTokens: !!tokens, onboarded, hasPin }),
       profile,
-      step: !onboarded && ONBOARDING_STEPS.includes(step as OnboardingStep) ? (step as OnboardingStep) : 'profile',
+      step: !onboarded && ONBOARDING_STEPS.includes(saved) ? saved : 'profile',
       mode: mode === 'returning' ? 'returning' : 'new',
       biometricsEnabled: biometrics === '1',
     });

@@ -14,11 +14,11 @@ const facets = (i: number): [string, string] => {
   return [`M${x} 32L${mid} 8V20L${x} 44Z`, `M${mid} 8L${end} 32V44L${mid} 20Z`];
 };
 
-function Peaks({ from, to, lit }: { from: number; to: number; lit?: boolean }) {
+function Peaks({ from, to, total, lit }: { from: number; to: number; total: number; lit?: boolean }) {
   const t = useTheme();
   const { width } = useWindowDimensions();
   return (
-    <Svg width={width} height={HEIGHT} viewBox={`0 0 ${PEAK * 5} ${HEIGHT}`} preserveAspectRatio="none">
+    <Svg width={width} height={HEIGHT} viewBox={`0 0 ${PEAK * total} ${HEIGHT}`} preserveAspectRatio="none">
       {Array.from({ length: to - from }, (_, k) => {
         const [a, b] = facets(from + k);
         return [
@@ -57,13 +57,13 @@ export function StepStrip({ step, total }: { step: number; total: number }) {
       style={{ height: HEIGHT, backgroundColor: cover.ground, overflow: 'hidden' }}
     >
       <View style={layer}>
-        <Peaks from={0} to={total} />
+        <Peaks from={0} to={total} total={total} />
       </View>
       <View style={layer}>
-        <Peaks from={0} to={step - 1} lit />
+        <Peaks from={0} to={step - 1} total={total} lit />
       </View>
       <Animated.View style={[layer, { opacity: glow }]}>
-        <Peaks from={step - 1} to={step} lit />
+        <Peaks from={step - 1} to={step} total={total} lit />
       </Animated.View>
     </View>
   );

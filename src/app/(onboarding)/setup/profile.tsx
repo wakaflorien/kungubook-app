@@ -29,7 +29,7 @@ const WEEK_STARTS = [
 const labelOf = (options: { value: string; label: string }[], value: string) =>
   options.find((o) => o.value === value)?.label ?? value;
 
-/** Screen 22 · Whose book is this? (step 1 of 5): the name goes on the label as it's typed. */
+/** Screen 22 · Whose book is this? (step 1 of 4): the name goes on the label as it's typed. */
 export default function Profile() {
   const me = useMe();
   const profile = useSession((s) => s.profile);
@@ -82,22 +82,25 @@ function ProfileForm({ initial }: { initial: { name: string; country: string; cu
   const [error, setError] = useState<string | undefined>();
   const [failure, setFailure] = useState<string | null>(null);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
+  // The last letters typed: Next can come before the screen has redrawn with them.
+  const typed = useRef(initial.name);
 
   const next = async () => {
     setFailure(null);
-    if (!name.trim()) {
+    const latest = typed.current.trim();
+    if (!latest) {
       setError('Type your name first.');
       field.current?.focus();
       return;
     }
     try {
       const user = await update.mutateAsync({
-        display_name: name.trim(),
+        display_name: latest,
         country,
         base_currency: currency,
         week_starts_on: Number(weekStart),
       });
-      await setProfile({ name: user.display_name ?? name.trim(), email: user.email });
+      await setProfile({ name: user.display_name ?? latest, email: user.email });
       haptic.snap();
       await goToStep('accounts');
       router.push('/setup/accounts');
@@ -119,6 +122,7 @@ function ProfileForm({ initial }: { initial: { name: string; country: string; cu
         label="Your name"
         value={name}
         onChangeText={(v) => {
+          typed.current = v;
           setName(v);
           setError(undefined);
         }}

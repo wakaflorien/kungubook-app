@@ -5,7 +5,7 @@ import { useNativeHeaderOptions } from '../../ui/nativeHeader';
 
 export const unstable_settings = { anchor: 'setup/profile' };
 
-/** Onboarding (US-01): the five steps of a new book, or only the PIN after a sign-in on a new phone. */
+/** Onboarding (US-01): the four steps of a new book, or only the PIN after a sign-in on a new phone. */
 export default function OnboardingLayout() {
   const headerOptions = useNativeHeaderOptions();
   const router = useRouter();
@@ -37,7 +37,6 @@ export default function OnboardingLayout() {
       <Stack.Screen name="setup/accounts" />
       <Stack.Screen name="setup/add-account" options={{ presentation: 'modal', headerTransparent: false }} />
       <Stack.Screen name="setup/capture" />
-      <Stack.Screen name="setup/reminders" />
       <Stack.Screen name="setup/pin" />
     </Stack>
   );

@@ -37,7 +37,7 @@ pnpm mock          # terminal 1: mock API on http://localhost:4010
 pnpm ios           # terminal 2: or `pnpm start`, then press i / a
 ```
 
-The app opens on Welcome. **Create account** runs the full onboarding (6 steps); **I already have an account** signs in.
+The app opens on Welcome. **Create account** runs the full onboarding (4 steps); **I already have an account** signs in.
 The seeded demo user is `keza@example.com` / `kungubook-demo` (fictional, mock only); Home then shows **RWF 3,480,000** from `GET /accounts`.
 
 ### The mock API
@@ -163,7 +163,7 @@ These need your accounts or a real device, so they weren't done here:
 - **Development build** (needed for SQLCipher, Google sign-in, push and Face ID prompts in your own app identity): `eas build --profile development --platform ios` (simulator) or `--platform android`, then `pnpm start` and open it. Expo Go works for everything else.
 - **Sign in with Apple**: enable the _Sign in with Apple_ capability for `app.kungubook.mobile` in your Apple Developer account (EAS can do it on the first build). In Expo Go it signs in with Expo Go's identity, so the API must accept that audience only in development.
 - **Sign in with Google**: create OAuth client IDs in Google Cloud (iOS + Web; Android uses the SHA-1 of the signing key), then set `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` and `GOOGLE_IOS_URL_SCHEME` (the reversed iOS client ID) as EAS environment variables. Until then the Google button says it isn't set up.
-- **Push notifications**: on a physical phone with a dev build, accept the permission on step 4; the app registers its Expo push token with `POST /me/devices`. Simulators and Expo Go on Android register the device without a token.
+- **Push notifications**: on a physical phone with a dev build, allow notifications for the app in the phone's Settings (the app will ask when someone adds their first loan or due date); it registers its Expo push token with `POST /me/devices`. Simulators and Expo Go on Android register the device without a token.
 - **Automatic recording on iPhone**: needs a development or store build, because Expo Go can't include the _Record message_ Shortcuts action (`native/ios/RecordMessageIntent.swift`, added by `plugins/withRecordMessageIntent.js`). On a real iPhone, follow **+ › Record automatically**, then receive a payment message and open the app. The simulator can run the action by hand, but it can't receive an SMS.
 - **Automatic recording on Android**: also needs a development or store build, for the SMS receiver (`native/android/PaymentSmsReceiver.kt`, added by `plugins/withPaymentSmsReceiver.js`). Turn it on in **+ › Record automatically**. To test on the emulator, run `adb emu sms send 5551 "<message>"`; messages from full phone numbers are ignored, because providers send from a name or short code. Google Play must approve the `RECEIVE_SMS` permission: declare it in Play Console under _SMS-based money management_, with a video of that screen.
 - **Device test**: run the M1 done-check on a real iPhone and Android phone (sign up, add 3 accounts, set a PIN, kill the app, unlock) and time the unlock (see Known issues).
