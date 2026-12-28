@@ -1,5 +1,5 @@
 import type { createRepositories, TransactionDraft } from '../../db/repositories';
-import { matchAccount, parseMessage } from '../../lib/parsers';
+import { isForRemoved, matchAccount, parseMessage } from '../../lib/parsers';
 import { messageCapture, tidyName, type ReadMessage } from './useCapture';
 
 type Repos = ReturnType<typeof createRepositories>;
@@ -17,7 +17,7 @@ export type ReceivedOutcome =
   | { result: 'added' | 'review' | 'merged'; id: string }
   /** Looks like a payment, but the app can't be sure enough to record it. Kept until the user checks it. */
   | { result: 'waiting'; read: ReadMessage }
-  /** Not a payment message. */
+  /** Not a payment message, or one for an account the user removed. */
   | { result: 'ignored' };
 
 /** Known layouts score above this, even the ones with no date: the message has just arrived, so its time is right. */
@@ -41,7 +41,12 @@ export async function recordReceived(repos: Repos, m: ReceivedMessage): Promise<
   ) {
     return { result: 'ignored' };
   }
-  const account = matchAccount(parsed, await repos.accounts.list());
+  const accounts = await repos.accounts.list();
+  // Removing an account also means not recording its messages, nor asking about them.
+  if (parsed.confidence >= SURE && isForRemoved(parsed, accounts, await repos.accounts.gone())) {
+    return { result: 'ignored' };
+  }
+  const account = matchAccount(parsed, accounts);
   if (parsed.confidence < SURE || !account || account.currency !== parsed.currency) return { result: 'waiting', read };
 
   const draft: TransactionDraft = {

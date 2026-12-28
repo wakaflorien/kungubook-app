@@ -1,13 +1,17 @@
 import { useRouter } from 'expo-router';
+import { View } from 'react-native';
 import { Balance, BalanceHeading } from '../../../features/accounts/Balance';
 import { accountSubtitle, accountTile } from '../../../features/accounts/meta';
-import { useAccounts } from '../../../features/accounts/useAccounts';
-import { Badge, Card, EmptyState, HeaderActions, ListRow, Screen } from '../../../ui';
+import { useAccounts, useRemovedAccounts } from '../../../features/accounts/useAccounts';
+import { Badge, Card, EmptyState, HeaderActions, ListRow, Screen, SectionHeader } from '../../../ui';
+import { useTheme } from '../../../theme';
 
 /** Screen 31 · Accounts (US-04). */
 export default function AccountsScreen() {
   const router = useRouter();
+  const t = useTheme();
   const { data } = useAccounts();
+  const removed = useRemovedAccounts().data ?? [];
   const accounts = data?.data ?? [];
   const totalCount = data?.total.counted ?? 0;
 
@@ -56,6 +60,25 @@ export default function AccountsScreen() {
           body="Add mobile money, bank, card or cash accounts to see your total balance."
           action={{ label: 'Add account', onPress: () => router.push('/accounts/new') }}
         />
+      ) : null}
+
+      {data && removed.length ? (
+        <View style={{ gap: t.space.s3 }}>
+          <SectionHeader title="Removed" />
+          <Card variant="flush">
+            {removed.map((a, i) => (
+              <ListRow
+                key={a.id}
+                divider={i > 0}
+                title={a.name ?? ''}
+                subtitle="Activities kept"
+                tile={accountTile(a)}
+                navigates
+                onPress={() => router.push(`/accounts/${a.id}`)}
+              />
+            ))}
+          </Card>
+        </View>
       ) : null}
     </Screen>
   );

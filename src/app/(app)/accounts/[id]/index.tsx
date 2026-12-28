@@ -5,11 +5,12 @@ import { formatMoney } from '../../../../lib/money';
 import { Balance, BalanceHeading } from '../../../../features/accounts/Balance';
 import { useBalances } from '../../../../state/balances';
 import { PROVIDERS, typeLabel } from '../../../../features/accounts/meta';
+import { bringBackAccount } from '../../../../features/accounts/removeAccount';
 import { useAccount, useAccounts } from '../../../../features/accounts/useAccounts';
 import { TransactionRow } from '../../../../features/transactions/TransactionRow';
 import { useTransactions } from '../../../../features/transactions/useTransactions';
 import { useTheme } from '../../../../theme';
-import { Banner, Card, EmptyState, HeaderActions, Screen, SectionHeader, Text } from '../../../../ui';
+import { Banner, Button, Card, EmptyState, HeaderActions, Screen, SectionHeader, Text } from '../../../../ui';
 
 function Row({ label, value, divider }: { label: string; value: ReactNode; divider?: boolean }) {
   const t = useTheme();
@@ -21,6 +22,7 @@ function Row({ label, value, divider }: { label: string; value: ReactNode; divid
         // An amount can't break across lines, so at large text sizes it moves under its label.
         flexWrap: typeof value === 'string' ? 'nowrap' : 'wrap',
         alignItems: 'center',
+        alignContent: 'center',
         gap: t.space.s3,
         minHeight: 52,
         paddingHorizontal: t.space.s4,
@@ -92,21 +94,32 @@ export default function AccountDetail() {
     );
   }
 
+  const removed = !!account.archived;
   const mismatch =
-    typeof account.last_reported_balance === 'number' && account.last_reported_balance !== account.balance;
+    !removed && typeof account.last_reported_balance === 'number' && account.last_reported_balance !== account.balance;
 
-  const inTotal = !account.include_in_total
-    ? 'No'
-    : account.balance_base === null
-      ? `No, there is no ${account.currency} exchange rate yet`
-      : 'Yes';
+  const inTotal =
+    removed || !account.include_in_total
+      ? 'No'
+      : account.balance_base === null
+        ? `No, there is no ${account.currency} exchange rate yet`
+        : 'Yes';
 
   return (
     <Screen title={account.name ?? 'Account'}>
       <HeaderActions
-        right={[
-          { sf: 'pencil', icon: 'edit', label: 'Edit account', onPress: () => router.push(`/accounts/${id}/edit`) },
-        ]}
+        right={
+          removed
+            ? []
+            : [
+                {
+                  sf: 'pencil',
+                  icon: 'edit',
+                  label: 'Edit account',
+                  onPress: () => router.push(`/accounts/${id}/edit`),
+                },
+              ]
+        }
       />
       <View style={{ gap: t.space.s2 }}>
         <BalanceHeading
@@ -115,6 +128,13 @@ export default function AccountDetail() {
           currency={account.currency}
         />
       </View>
+
+      {removed ? (
+        <Banner
+          title="You removed this account"
+          body="Its activities are kept. It isn't in your total, and new payment messages for it aren't recorded."
+        />
+      ) : null}
 
       {mismatch ? (
         <Banner
@@ -147,7 +167,23 @@ export default function AccountDetail() {
         <Row divider label="In total balance" value={inTotal} />
       </Card>
 
+      {removed ? (
+        <View style={{ gap: t.space.s3 }}>
+          <Button label="Bring back" variant="secondary" block onPress={() => void bringBackAccount(account)} />
+          <Button
+            label="Delete account"
+            variant="danger"
+            block
+            onPress={() => router.push(`/accounts/${id}/remove?only=delete`)}
+          />
+        </View>
+      ) : null}
+
       <AccountTransactions id={id} />
+
+      {removed ? null : (
+        <Button label="Remove account" variant="danger" block onPress={() => router.push(`/accounts/${id}/remove`)} />
+      )}
     </Screen>
   );
 }

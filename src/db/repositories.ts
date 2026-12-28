@@ -19,6 +19,19 @@ export interface AccountsTotal {
   left_out: number;
 }
 
+/** What is in an account that someone wants to remove. A transfer counts once. */
+export interface AccountContents {
+  activities: number;
+  /** Transfers with accounts that still exist. They belong to those accounts too, so deleting this one keeps them. */
+  shared: number;
+}
+
+/** What `accounts.undoDelete` needs. */
+export interface DeletedAccount {
+  id: string;
+  deleted_at: string;
+}
+
 /** Fields a person can set on an income or expense. */
 export interface TransactionDraft {
   account_id: string;
@@ -133,9 +146,26 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
     });
   }
 
+  /** Matches transfers (`t`) whose other half is in another account that still exists. Takes the account's id. */
+  const SHARED = `EXISTS (
+    SELECT 1 FROM transactions o JOIN accounts oa ON oa.id = o.account_id
+    WHERE o.transfer_group_id = t.transfer_group_id AND o.deleted_at IS NULL AND o.account_id != ?
+      AND oa.deleted_at IS NULL)`;
+
   const accounts = {
     async list(): Promise<Acct[]> {
-      return (await withBalances('1 = 1')).filter((a) => !a.archived);
+      return withBalances('a.archived = 0');
+    },
+
+    /** Accounts removed with their activities kept. They can be brought back. */
+    async removed(): Promise<Acct[]> {
+      return withBalances('a.archived = 1');
+    },
+
+    /** Every account no longer in use, deleted ones included, to recognise messages that still arrive for them. */
+    async gone(): Promise<SavedAcct[]> {
+      const rows = await store.read<object>('SELECT * FROM accounts WHERE archived = 1 OR deleted_at IS NOT NULL');
+      return rows.map((r) => fromColumns<SavedAcct>('accounts', r));
     },
 
     async get(id: string): Promise<Acct | null> {
@@ -186,6 +216,58 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       });
       return (await accounts.get(id))!;
     },
+
+    async contents(id: string): Promise<AccountContents> {
+      const [r] = await store.read<AccountContents>(
+        `SELECT COUNT(*) AS activities, COALESCE(SUM(${SHARED}), 0) AS shared
+         FROM transactions t WHERE t.account_id = ? AND t.deleted_at IS NULL AND t.split_parent_id IS NULL`,
+        [id, id],
+      );
+      return r!;
+    },
+
+    /** Takes the account off the list and out of the total. Its activities stay, in Activity and in the reports. */
+    archive: (id: string) => accounts.update(id, { archived: true }),
+    bringBack: (id: string) => accounts.update(id, { archived: false }),
+
+    /**
+     * Deletes the account and its activities. Transfers with accounts that still exist stay whole: without them those
+     * balances would change, and half a transfer would count as spending or income.
+     * Returns what `undoDelete` needs, or null if it was already deleted.
+     */
+    async remove(id: string): Promise<DeletedAccount | null> {
+      return store.write(async () => {
+        const account = await store.getRow<SavedAcct & StoredRow>('accounts', id);
+        if (!live(account)) return null;
+        const now = store.now();
+        // Also the other half of a transfer that was kept only for this account.
+        await store.driver.run(
+          `UPDATE transactions AS t SET deleted_at = ?, updated_at = ?, version = version + 1
+           WHERE t.deleted_at IS NULL AND NOT ${SHARED} AND (t.account_id = ? OR t.transfer_group_id IN (
+             SELECT transfer_group_id FROM transactions
+             WHERE account_id = ? AND transfer_group_id IS NOT NULL AND deleted_at IS NULL))`,
+          [now, now, id, id, id],
+        );
+        await saveAccount({ ...account, deleted_at: now });
+        return { id, deleted_at: now };
+      });
+    },
+
+    /** Undo for `remove`: brings back the account and exactly the activities deleted with it. */
+    async undoDelete({ id, deleted_at }: DeletedAccount) {
+      await store.write(async () => {
+        const account = await store.getRow<SavedAcct & StoredRow>('accounts', id);
+        if (account?.deleted_at !== deleted_at) return;
+        await store.driver.run(
+          `UPDATE transactions SET deleted_at = NULL, updated_at = ?, version = version + 1
+           WHERE deleted_at = ? AND (account_id = ? OR transfer_group_id IN (
+             SELECT transfer_group_id FROM transactions
+             WHERE account_id = ? AND transfer_group_id IS NOT NULL AND deleted_at = ?))`,
+          [store.now(), deleted_at, id, id, deleted_at],
+        );
+        await saveAccount({ ...account, deleted_at: null });
+      });
+    },
   };
 
   /** Writes a changed account. Must run inside `store.write`. */
@@ -216,9 +298,11 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
 
   const getTxn = async (id: string) => (await readTxns('SELECT * FROM transactions WHERE id = ?', [id]))[0] ?? null;
 
-  async function accountOrThrow(id: string) {
+  /** An account to record in. A removed one only works for an activity that is already in it (`current`). */
+  async function accountOrThrow(id: string, current: readonly string[] = []) {
     const a = await store.getRow<SavedAcct & StoredRow>('accounts', id);
-    if (!live(a)) throw new ValidationError('Choose an account', 'account_id');
+    if (a && current.includes(id)) return a;
+    if (!live(a) || a.archived) throw new ValidationError('Choose an account', 'account_id');
     return a;
   }
 
@@ -529,13 +613,20 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
       return !!(await otherLeg(await newRow(d), text));
     },
 
-    /** Undoes a wrong link: the two legs become an expense and an income again. Balances don't change. */
+    /**
+     * Undoes a wrong link: the two legs become an expense and an income again. Balances don't change.
+     * A leg in a deleted account was only kept for the other one, so it goes.
+     */
     async separateTransfer(groupId: string) {
       await store.write(async () => {
         const legs = await readTxns('SELECT * FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL', [
           groupId,
         ]);
-        for (const t of legs) await save({ ...t, transfer_group_id: null });
+        for (const t of legs) {
+          const account = await store.getRow<SavedAcct & StoredRow>('accounts', t.account_id);
+          if (live(account)) await save({ ...t, transfer_group_id: null });
+          else await remove(t);
+        }
       });
     },
 
@@ -692,7 +783,7 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         if (!live(before)) throw new ValidationError('This transaction was deleted');
         if (before.transfer_group_id) throw new ValidationError('Edit the transfer instead');
         if (patch.amount !== undefined) checkAmount(patch.amount);
-        const account = patch.account_id ? await accountOrThrow(patch.account_id) : null;
+        const account = patch.account_id ? await accountOrThrow(patch.account_id, [before.account_id]) : null;
         const after = await save({
           ...before,
           ...patch,
@@ -790,7 +881,11 @@ export function createRepositories(store: LocalStore, opts: { timeZone?: () => s
         const out = legs.find((l) => l.kind === 'out');
         const inn = legs.find((l) => l.kind === 'in');
         if (!out || !inn) throw new ValidationError('This transfer was deleted');
-        const [from, to] = await Promise.all([accountOrThrow(d.from_account_id), accountOrThrow(d.to_account_id)]);
+        const current = [out.account_id, inn.account_id];
+        const [from, to] = await Promise.all([
+          accountOrThrow(d.from_account_id, current),
+          accountOrThrow(d.to_account_id, current),
+        ]);
         const received = from.currency === to.currency ? d.amount : (d.received_amount ?? 0);
         checkAmount(received, 'received_amount');
         const common = { occurred_at: d.occurred_at, note: d.note?.trim() || undefined };

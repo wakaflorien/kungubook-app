@@ -12,6 +12,15 @@ export function useAccounts() {
   });
 }
 
+/** Accounts removed with their activities kept. */
+export const useRemovedAccounts = () => useLocalQuery(['accounts', 'removed'], () => repos.accounts.removed());
+
+/** Every account no longer in use, deleted ones included. */
+export const useGoneAccounts = () => useLocalQuery(['accounts', 'gone'], () => repos.accounts.gone());
+
+export const useAccountContents = (id: string) =>
+  useLocalQuery(['account', id, 'contents'], () => repos.accounts.contents(id));
+
 export function useAccount(id: string) {
   const q = useLocalQuery(['account', id], () => repos.accounts.get(id));
   return { data: q.data ?? undefined, isError: q.isSuccess && !q.data, isPending: q.isPending };
