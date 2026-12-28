@@ -109,25 +109,34 @@ function useKeyboardRoom(headerHeight: number) {
 
   useEffect(() => {
     const ios = Platform.OS === 'ios';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const showField = () => {
+      const page = scroll.current;
+      const field = TextInput.State.currentlyFocusedInput();
+      if (!page || !field) return;
+      page.getNativeScrollRef()?.measureInWindow((_x, pageTop, _w, pageHeight) => {
+        field.measureInWindow((_fx, top, _fw, height) => {
+          const hidden = top + height + UNDER_FIELD - (pageTop + pageHeight);
+          // A tall field stops under the header, so its first line stays in view.
+          const room = top - pageTop - headerHeight;
+          const by = Math.min(hidden, room);
+          if (by > 0) page.scrollTo({ y: offset.current + by });
+        });
+      });
+    };
     const subs = [
       Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () => setTyping(true)),
       Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setTyping(false)),
       Keyboard.addListener('keyboardDidShow', () => {
-        const page = scroll.current;
-        const field = TextInput.State.currentlyFocusedInput();
-        if (!page || !field) return;
-        page.getNativeScrollRef()?.measureInWindow((_x, pageTop, _w, pageHeight) => {
-          field.measureInWindow((_fx, top, _fw, height) => {
-            const hidden = top + height + UNDER_FIELD - (pageTop + pageHeight);
-            // A tall field stops under the header, so its first line stays in view.
-            const room = top - pageTop - headerHeight;
-            const by = Math.min(hidden, room);
-            if (by > 0) page.scrollTo({ y: offset.current + by });
-          });
-        });
+        // Android sends this while the page is still shrinking, so measure once it has settled.
+        if (ios) showField();
+        else timer = setTimeout(showField, 120);
       }),
     ];
-    return () => subs.forEach((s) => s.remove());
+    return () => {
+      clearTimeout(timer);
+      subs.forEach((s) => s.remove());
+    };
   }, [headerHeight]);
 
   return {
