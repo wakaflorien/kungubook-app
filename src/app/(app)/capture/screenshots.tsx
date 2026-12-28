@@ -4,7 +4,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { repos } from '../../../config/data';
 import { canReadScreenshots, checkScreenshots, pickScreenshots } from '../../../features/capture/screenshots';
 import { clearCapture, tidyName, useCapture, useScreenshots } from '../../../features/capture/useCapture';
-import { useLocalMutation, useLocalQuery } from '../../../features/sync/useLocalQuery';
+import { useLocalMutation, useLocalQuery } from '../../../features/ledger/useLocalQuery';
 import { dayLabel } from '../../../features/transactions/TransactionRow';
 import { dayKey } from '../../../lib/ledger';
 import { useTheme } from '../../../theme';

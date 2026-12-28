@@ -1,245 +1,241 @@
-import { http, HttpResponse } from 'msw';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createHandlers, createMockDb, createMockServer, kezaOf, seed, type MockDb } from '../../mocks/node';
-import { createApiClient, memoryTokenStore, unwrap } from '../api';
-import { createAuthService } from '../lib/auth/auth-service';
+import { describe, expect, it } from 'vitest';
+import * as seed from '../../mocks/seed';
 import { recordReceived } from '../features/capture/received';
 import { messageCapture, tidyName } from '../features/capture/useCapture';
 import { matchAccount, parseMessage } from '../lib/parsers';
 import type { StatementRow } from '../lib/statements/types';
-import { MIGRATIONS } from './driver';
-import { createRepositories } from './repositories';
+import { MIGRATIONS, migrate, type SqlDriver } from './driver';
+import { createRepositories, type Txn } from './repositories';
 import { createLocalStore } from './store';
-import { createSyncEngine } from './sync';
-import { nodeDriver } from './testing';
-
-const { server, baseUrl } = createMockServer();
-let mock: MockDb;
-beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
-// A fresh server database for every test.
-beforeEach(() => {
-  mock = createMockDb();
-  server.resetHandlers(...createHandlers(baseUrl, mock));
-});
-afterAll(() => server.close());
+import { databaseBeforeLocalBalances, nodeDriver } from './testing';
 
 const MOMO = '0193a1b2-0000-7000-8000-000000000a01';
 const BK = '0193a1b2-0000-7000-8000-000000000a03';
 const FOOD = seed.categoryId(1);
 
-/** One phone: its own encrypted-cache stand-in (SQLite in memory), API session and sync engine. */
-async function device(clock?: { now: Date }) {
-  const tokens = memoryTokenStore();
-  const api = createApiClient({ baseUrl, appVersion: '0.1.0', platform: 'ios', tokens });
-  await createAuthService(api, tokens).signIn(seed.DEMO_EMAIL, seed.DEMO_PASSWORD);
-  const store = createLocalStore(nodeDriver(), clock ? { now: () => clock.now } : {});
-  const repos = createRepositories(store, {});
-  const sync = createSyncEngine({ store, api });
-  return { api, store, sync, ...repos };
+function open(driver: SqlDriver, clock?: { now: Date }) {
+  const store = createLocalStore(driver, clock ? { now: () => clock.now } : {});
+  return { store, ...createRepositories(store, {}) };
 }
 
-const offline = () => server.use(http.all(`${baseUrl}/sync/*`, () => HttpResponse.error()));
-const online = () => server.resetHandlers(...createHandlers(baseUrl, mock));
+/** Keza's phone, upgraded from the version that synced with the server. */
+const device = async (clock?: { now: Date }) =>
+  open(
+    await databaseBeforeLocalBalances({
+      accounts: seed.accounts as never,
+      categories: seed.categories as never,
+      transactions: seed.transactions as never,
+    }),
+    clock,
+  );
 
-const serverBalances = async (api: Awaited<ReturnType<typeof device>>['api']) => {
-  const list = await unwrap(api.GET('/accounts'));
-  return { total: list.total.amount, byId: Object.fromEntries(list.data.map((a) => [a.id, a.balance])) };
-};
 const localBalances = async (d: Awaited<ReturnType<typeof device>>) => ({
   total: (await d.accounts.total()).amount,
   byId: Object.fromEntries((await d.accounts.list()).map((a) => [a.id, a.balance])),
 });
 
-describe('first sync', () => {
-  it('downloads accounts, categories and activity, and Home matches the API', async () => {
-    const phone = await device();
-    expect(await phone.sync.hasSynced()).toBe(false);
-    await phone.sync.sync();
-
-    expect(await phone.sync.hasSynced()).toBe(true);
-    expect(await localBalances(phone)).toEqual(await serverBalances(phone.api));
-    expect((await phone.accounts.total()).amount).toBe(3_480_000);
-    expect(await phone.categories.list('out')).toHaveLength(14);
-    expect(await phone.categories.list('in')).toHaveLength(4);
+describe('upgrading from the version that synced', () => {
+  it('keeps every balance, payment and category, and stops the queue', async () => {
+    const d = await device();
+    expect((await localBalances(d)).byId).toEqual(Object.fromEntries(seed.accounts.map((a) => [a.id, a.balance])));
+    expect((await d.accounts.total()).amount).toBe(3_480_000);
+    expect(await d.categories.list()).toHaveLength(seed.categories.length);
 
     // 8 rows, but the two legs of the BK → MoMo transfer show as one item.
-    const items = await phone.transactions.list();
+    const items = await d.transactions.list();
     expect(items).toHaveLength(7);
     const transfer = items.find((i) => i.transfer)!;
     expect([transfer.transfer!.from?.name, transfer.transfer!.to?.name]).toEqual(['BK Current', 'MTN MoMo']);
     expect(items[0]!.txn.counterparty_text).toBe('Kigali Grocers');
     expect(items[0]!.category?.name).toBe('Food & Groceries');
+
+    expect(await d.store.read(`SELECT name FROM sqlite_master WHERE name IN ('outbox', 'sync_conflicts')`)).toEqual([]);
+    expect(await d.store.getMeta('sync.cursor')).toBeNull();
+    expect(await d.store.getMeta('kept')).toBe('yes');
+  });
+
+  it('counts changes that were still waiting to be sent, once', async () => {
+    const account = { ...seed.accounts[0]!, opening_balance: 100_000, balance: 90_000 };
+    const row = (id: string, over: object) => ({
+      id,
+      account_id: MOMO,
+      kind: 'out',
+      amount: 10_000,
+      fee: 0,
+      currency: 'RWF',
+      status: 'confirmed',
+      source: 'manual',
+      occurred_at: '2026-11-18T08:00:00.000Z',
+      ...over,
+    });
+    const d = open(
+      await databaseBeforeLocalBalances({
+        accounts: [account as never],
+        transactions: [
+          row('sent', {}),
+          row('waiting', { amount: 2_000, fee: 20 }),
+          row('split', { amount: 3_000, has_parts: true }),
+          row('part-1', { amount: 1_000, split_parent_id: 'split' }),
+          row('part-2', { amount: 2_000, split_parent_id: 'split' }),
+          row('review', { status: 'pending_review' }),
+          row('deleted', { deleted_at: '2026-11-18T09:00:00.000Z' }),
+        ],
+        waiting: [{ [MOMO]: -2_020 }, { [MOMO]: -3_000 }],
+      }),
+    );
+    const saved = (await d.accounts.get(MOMO))!;
+    expect(saved.balance).toBe(90_000 - 2_020 - 3_000);
+    // Its payments explain all of it, so the opening balance stays as it was entered.
+    expect(saved.opening_balance).toBe(100_000);
+  });
+
+  it('keeps the texts of messages, and upgrades the first version too', async () => {
+    const driver = await databaseBeforeLocalBalances({
+      accounts: seed.accounts as never,
+      transactions: seed.transactions as never,
+    });
+    const id = seed.transactions[2]!.id!;
+    await driver.run('INSERT INTO raw_messages (txn_id, text, created_at) VALUES (?, ?, ?)', [id, 'Hello', '2026']);
+    expect(await open(driver).transactions.messageText([id])).toBe('Hello');
+
+    const first = nodeDriver();
+    await first.exec(`${MIGRATIONS[0]} PRAGMA user_version = 1;`);
+    expect(await open(first).store.read('SELECT * FROM raw_messages')).toEqual([]);
+  });
+
+  it('leaves the book untouched when it fails, and can try again', async () => {
+    const driver = await databaseBeforeLocalBalances({ accounts: seed.accounts as never });
+    let fail = true;
+    const flaky: SqlDriver = {
+      ...driver,
+      exec: async (sql) => {
+        if (fail && sql.includes('DROP TABLE outbox')) {
+          await driver.exec('UPDATE accounts SET json = 1');
+          throw new Error('disk full');
+        }
+        return driver.exec(sql);
+      },
+    };
+    const store = createLocalStore(flaky);
+    await expect(store.init()).rejects.toThrow('disk full');
+    expect(await driver.get('PRAGMA user_version')).toEqual({ user_version: 2 });
+    expect(await driver.get('SELECT COUNT(*) AS n FROM accounts WHERE json = 1')).toEqual({ n: 0 });
+
+    fail = false;
+    expect((await createRepositories(store, {}).accounts.total()).amount).toBe(3_480_000);
+  });
+
+  it('runs once', async () => {
+    const d = await device();
+    const before = await localBalances(d);
+    await migrate(d.store.driver);
+    expect(await localBalances(d)).toEqual(before);
   });
 });
 
-describe('offline changes', () => {
-  it('saves offline, then shows on a second phone after reconnecting, with matching balances', async () => {
-    const a = await device();
-    const b = await device();
-    await a.sync.sync();
-    await b.sync.sync();
+describe('a new book', () => {
+  it('starts with the standard categories and works with no server', async () => {
+    const driver = nodeDriver();
+    const d = open(driver);
+    expect(await d.categories.list('out')).toHaveLength(14);
+    expect(await d.categories.list('in')).toHaveLength(6);
+    expect(await d.accounts.total()).toEqual({ amount: 0, currency: 'RWF', counted: 0, left_out: 0 });
 
-    offline();
-    const txn = await a.transactions.create({
-      account_id: MOMO,
+    const cash = await d.accounts.create({ name: 'Cash', type: 'cash', currency: 'RWF', opening_balance: 20_000 });
+    expect(cash.balance).toBe(20_000);
+    await d.transactions.create({
+      account_id: cash.id,
       kind: 'out',
-      amount: 18_500,
+      amount: 1_500,
+      fee: 100,
       occurred_at: '2026-11-18T08:00:00Z',
-      category_id: FOOD,
-      counterparty_text: 'Simba Supermarket',
+      category_id: (await d.categories.list('out'))[0]!.id,
     });
-    // The balance moves straight away, before any sync.
-    expect((await a.accounts.get(MOMO))!.balance).toBe(412_400 - 18_500);
-    await expect(a.sync.sync()).rejects.toMatchObject({ code: 'network' });
-    expect(a.sync.status).toMatchObject({ phase: 'offline', unsynced: 1 });
+    expect((await d.accounts.total()).amount).toBe(18_400);
 
-    online();
-    await a.sync.sync();
-    expect(a.sync.status).toMatchObject({ phase: 'idle', unsynced: 0 });
-    await b.sync.sync();
-
-    expect((await b.transactions.get(txn.id))?.txn.counterparty_text).toBe('Simba Supermarket');
-    const api = await serverBalances(a.api);
-    expect(api.byId[MOMO]).toBe(412_400 - 18_500);
-    expect(await localBalances(a)).toEqual(api);
-    expect(await localBalances(b)).toEqual(api);
+    // Opened again: the same book, and no second set of categories.
+    const again = open(driver);
+    expect(await again.categories.list()).toHaveLength(20);
+    expect((await again.accounts.get(cash.id))!.balance).toBe(18_400);
   });
 
-  it('sends nothing for a row created and deleted before it synced', async () => {
-    const a = await device();
-    await a.sync.sync();
-    const t = await a.transactions.create({
-      account_id: MOMO,
-      kind: 'in',
+  it('moves the balance when the opening balance is corrected', async () => {
+    const d = await device();
+    const { opening_balance = 0 } = (await d.accounts.get(MOMO))!;
+    const saved = await d.accounts.update(MOMO, { opening_balance: opening_balance + 600 });
+    expect(saved.balance).toBe(413_000);
+    expect(saved.version).toBe(15);
+  });
+
+  it('leaves money in another currency out of the totals until there is a rate', async () => {
+    const d = await device();
+    const before = await d.transactions.totals();
+    const usd = await d.accounts.create({ name: 'Dollars', type: 'cash', currency: 'USD', opening_balance: 50_000 });
+    await d.transactions.create({
+      account_id: usd.id,
+      kind: 'out',
       amount: 1_000,
       occurred_at: '2026-11-18T08:00:00Z',
     });
-    await a.transactions.update(t.id, { amount: 2_000 });
-    expect((await a.store.counts()).unsynced).toBe(1);
-    await a.transactions.remove(t.id);
-    expect((await a.store.counts()).unsynced).toBe(0);
-    expect((await a.accounts.get(MOMO))!.balance).toBe(412_400);
+    expect(await d.accounts.get(usd.id)).toMatchObject({ balance: 49_000, balance_base: null });
+    expect(await d.accounts.total()).toEqual({ amount: 3_480_000, currency: 'RWF', counted: 5, left_out: 1 });
+    expect(await d.transactions.totals()).toEqual({ ...before, count: before.count + 1 });
   });
+});
 
-  it('edits and deletes, keeping local and server balances equal', async () => {
-    const a = await device();
-    await a.sync.sync();
-    const t = await a.transactions.create({
+describe('editing, deleting and undo', () => {
+  it('follows edits, a move to another account, and a delete', async () => {
+    const d = await device();
+    const t = await d.transactions.create({
       account_id: MOMO,
       kind: 'out',
       amount: 10_000,
       occurred_at: '2026-11-18T08:00:00Z',
     });
-    await a.sync.sync();
-    await a.transactions.update(t.id, { amount: 12_000, account_id: BK });
-    expect((await localBalances(a)).byId).toMatchObject({ [MOMO]: 412_400, [BK]: 1_240_000 - 12_000 });
-    await a.sync.sync();
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
-
-    await a.transactions.remove(t.id);
-    await a.sync.sync();
-    expect((await serverBalances(a.api)).total).toBe(3_480_000);
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
-    expect(await a.transactions.get(t.id)).toBeNull();
-  });
-});
-
-describe('undo delete', () => {
-  const serverRow = (id: string) => kezaOf(mock).transactions.find((t) => t.id === id);
-
-  it('restores a synced row: the pending delete merges away, so the balance effect is 0', async () => {
-    const a = await device();
-    await a.sync.sync();
-    const t = await a.transactions.create({
-      account_id: MOMO,
-      kind: 'out',
-      amount: 10_000,
-      occurred_at: '2026-11-18T08:00:00Z',
-    });
-    await a.sync.sync();
-    const before = await localBalances(a);
-
-    const snapshot = await a.transactions.remove(t.id);
-    expect(snapshot.map((r) => r.id)).toEqual([t.id]);
-    expect((await a.accounts.get(MOMO))!.balance).toBe(before.byId[MOMO]! + 10_000);
-    await a.transactions.restore(snapshot);
-
-    expect((await a.transactions.get(t.id))?.txn.deleted_at).toBeNull();
-    const outbox = await a.store.outbox(['pending']);
-    expect(outbox).toMatchObject([{ row_id: t.id, op: 'upsert', effect: {}, is_new: false }]);
-    expect(await a.store.pendingEffects()).toEqual({});
-    expect(await localBalances(a)).toEqual(before);
-
-    await a.sync.sync();
-    expect(serverRow(t.id)?.deleted_at).toBeNull();
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
+    expect((await d.accounts.get(MOMO))!.balance).toBe(402_400);
+    const edited = await d.transactions.update(t.id, { amount: 12_000, account_id: BK });
+    expect(edited.version).toBe(2);
+    expect((await localBalances(d)).byId).toMatchObject({ [MOMO]: 412_400, [BK]: 1_240_000 - 12_000 });
+    await d.transactions.remove(t.id);
+    expect((await localBalances(d)).total).toBe(3_480_000);
+    expect(await d.transactions.get(t.id)).toBeNull();
   });
 
-  it('restores a row deleted before it ever synced, as a new row', async () => {
-    const a = await device();
-    await a.sync.sync();
-    const t = await a.transactions.create({
+  it('restores a payment, and both legs of a transfer, with the same balances', async () => {
+    const d = await device();
+    const t = await d.transactions.create({
       account_id: MOMO,
       kind: 'in',
       amount: 1_000,
       occurred_at: '2026-11-18T08:00:00Z',
     });
-    const snapshot = await a.transactions.remove(t.id);
-    expect((await a.store.counts()).unsynced).toBe(0);
-    await a.transactions.restore(snapshot);
-
-    expect(await a.transactions.get(t.id)).not.toBeNull();
-    expect(await a.store.outbox(['pending'])).toMatchObject([
-      { row_id: t.id, op: 'upsert', effect: { [MOMO]: 1_000 }, is_new: true },
-    ]);
-    expect((await a.accounts.get(MOMO))!.balance).toBe(412_400 + 1_000);
-
-    await a.sync.sync();
-    expect(serverRow(t.id)?.deleted_at).toBeNull();
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
-  });
-
-  it('restores both legs of a transfer, also after the delete was pushed', async () => {
-    const a = await device();
-    await a.sync.sync();
-    const { out } = await a.transactions.createTransfer({
+    const { out, in: inn } = await d.transactions.createTransfer({
       from_account_id: BK,
       to_account_id: MOMO,
       amount: 50_000,
       occurred_at: '2026-11-18T09:00:00Z',
     });
-    await a.sync.sync();
-    const before = await localBalances(a);
-    const legs = (await a.transactions.list({ directions: ['transfer'] })).find((i) => i.transfer?.out.id === out.id)!;
-
-    // Undo before the delete is sent: both legs merge to a no-op.
-    let snapshot = await a.transactions.remove(out.id);
-    expect(snapshot.map((r) => r.id).sort()).toEqual([legs.transfer!.out.id, legs.transfer!.in.id].sort());
-    await a.transactions.restore(snapshot);
-    expect((await a.store.outbox(['pending'])).map((e) => [e.op, e.effect])).toEqual([
-      ['upsert', {}],
-      ['upsert', {}],
-    ]);
-    expect(await a.store.pendingEffects()).toEqual({});
-    expect(await localBalances(a)).toEqual(before);
-    await a.sync.sync();
-
-    // Undo after the delete reached the server: the upsert brings the rows back there too.
-    snapshot = await a.transactions.remove(out.id);
-    await a.sync.sync();
-    expect(serverRow(out.id)?.deleted_at).toBeTruthy();
-    await a.transactions.restore(snapshot);
-    await a.sync.sync();
-    expect(snapshot.map((r) => serverRow(r.id)?.deleted_at)).toEqual([null, null]);
-    expect(await localBalances(a)).toEqual(before);
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
+    const before = await localBalances(d);
+    for (const [id, rows] of [
+      [t.id, [t.id]],
+      [inn.id, [inn.id, out.id]],
+    ] as const) {
+      const snapshot = await d.transactions.remove(id);
+      expect(snapshot.map((r) => r.id)).toEqual(rows);
+      expect(await localBalances(d)).not.toEqual(before);
+      await d.transactions.restore(snapshot);
+      expect(await localBalances(d)).toEqual(before);
+      expect((await d.transactions.get(id))?.txn.deleted_at).toBeNull();
+      // Twice changes nothing.
+      await d.transactions.restore(snapshot);
+      expect(await localBalances(d)).toEqual(before);
+    }
   });
 });
 
 describe('transfers', () => {
   it('moves money between accounts without changing income or spending', async () => {
     const a = await device();
-    await a.sync.sync();
     const month = { from: '2026-11-01', to: '2026-12-01' };
     const before = await a.transactions.totals(month);
 
@@ -253,10 +249,14 @@ describe('transfers', () => {
     const after = await a.transactions.totals(month);
     expect([after.income, after.spending]).toEqual([before.income, before.spending]);
     expect((await localBalances(a)).byId).toMatchObject({ [BK]: 1_240_000 - 50_500, [MOMO]: 412_400 + 50_000 });
-
-    await a.sync.sync();
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
-    const legs = kezaOf(mock).transactions.filter((t) => t.transfer_group_id === group);
+    const readLegs = async () =>
+      (
+        await a.store.read<{ json: string }>(
+          'SELECT json FROM transactions WHERE transfer_group_id = ? AND deleted_at IS NULL ORDER BY kind DESC',
+          [group],
+        )
+      ).map((r) => JSON.parse(r.json) as Txn);
+    const legs = await readLegs();
     expect(legs.map((l) => [l.kind, l.amount, l.fee])).toEqual([
       ['out', 50_000, 500],
       ['in', 50_000, 0],
@@ -270,50 +270,12 @@ describe('transfers', () => {
       occurred_at: '2026-11-18T09:00:00Z',
     });
     await a.transactions.remove(legs[1]!.id!);
-    await a.sync.sync();
-    expect(kezaOf(mock).transactions.filter((t) => t.transfer_group_id === group && !t.deleted_at)).toHaveLength(0);
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
-    expect((await serverBalances(a.api)).total).toBe(3_480_000);
-  });
-
-  it('server: deleting one leg of a transfer deletes both, so no money appears', async () => {
-    const a = await device();
-    await a.sync.sync();
-    const { out } = await a.transactions.createTransfer({
-      from_account_id: BK,
-      to_account_id: MOMO,
-      amount: 50_000,
-      occurred_at: '2026-11-18T09:00:00Z',
-    });
-    await a.sync.sync();
-    // Another client sends a delete for the out leg only.
-    await unwrap(
-      a.api.POST('/sync/push', {
-        body: {
-          changes: [
-            {
-              table: 'transactions',
-              op: 'delete',
-              row: { id: out.id, version: 1, client_updated_at: new Date().toISOString() },
-            },
-          ],
-        },
-      }),
-    );
-    expect(
-      kezaOf(mock).transactions.filter((t) => t.transfer_group_id === out.transfer_group_id && !t.deleted_at),
-    ).toHaveLength(0);
-    expect((await serverBalances(a.api)).total).toBe(3_480_000);
-    await a.sync.sync();
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
-    expect((await a.transactions.list({ directions: ['transfer'] })).map((i) => i.txn.counterparty_text)).toEqual([
-      'MTN MoMo',
-    ]); // only the seeded transfer is left
+    expect(await readLegs()).toHaveLength(0);
+    expect((await localBalances(a)).total).toBe(3_480_000);
   });
 
   it('refuses a transfer to the same account', async () => {
     const a = await device();
-    await a.sync.sync();
     await expect(
       a.transactions.createTransfer({
         from_account_id: BK,
@@ -328,7 +290,6 @@ describe('transfers', () => {
 describe('splits', () => {
   it('splits across categories: balance from the parent, totals from the parts', async () => {
     const a = await device();
-    await a.sync.sync();
     const parent = await a.transactions.create({
       account_id: MOMO,
       kind: 'out',
@@ -361,10 +322,7 @@ describe('splits', () => {
       spending: 20_000,
     });
     expect((await a.accounts.get(MOMO))!.balance).toBe(412_400 - 30_000);
-
-    await a.sync.sync();
-    expect(kezaOf(mock).transactions.find((t) => t.id === parent.id)?.has_parts).toBe(true);
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
+    expect(detail?.txn.has_parts).toBe(true);
   });
 });
 
@@ -390,42 +348,8 @@ describe('pasting a message', () => {
     return { draft, message: messageCapture({ text, parsed }, account.currency!) };
   }
 
-  it('saves offline, syncs the details and never sends the text', async () => {
-    const a = await device();
-    await a.sync.sync();
-    offline();
-    const { draft, message } = await read(a, NEW);
-    expect(await a.transactions.findSimilar(draft, message)).toBeNull();
-    const saved = await a.transactions.createFromMessage(draft, message);
-    expect((await a.accounts.get(MOMO))!.balance).toBe(412_400 + 45_000);
-    expect(await a.transactions.messageText([saved.id])).toBe(NEW);
-
-    // Nothing waiting to be sent carries the message.
-    const queued = JSON.stringify(await a.store.outbox(['pending']));
-    expect(queued).toContain(message.source_hash);
-    expect(queued).not.toContain('Message from sender');
-    expect(queued).not.toContain('250788123456');
-
-    online();
-    await a.sync.sync();
-    const b = await device();
-    await b.sync.sync();
-    expect((await b.transactions.get(saved.id))!.txn).toMatchObject({
-      source: 'paste',
-      status: 'confirmed',
-      amount: 45_000,
-      counterparty_text: 'Jean Paul Habimana',
-      reference: '7712000111',
-      balance_after: 457_400,
-    });
-    expect(await b.transactions.messageText([saved.id])).toBeNull();
-    // Syncing back doesn't lose it on the phone it was pasted on.
-    expect(await a.transactions.messageText([saved.id])).toBe(NEW);
-  });
-
   it('recognises a message that was already pasted, even with the details changed', async () => {
     const a = await device();
-    await a.sync.sync();
     const { draft, message } = await read(a, NEW);
     const saved = await a.transactions.createFromMessage(draft, message);
     const again = await a.transactions.findSimilar(
@@ -437,7 +361,6 @@ describe('pasting a message', () => {
 
   it('merges into the saved payment: one row, same balance, gaps filled', async () => {
     const a = await device();
-    await a.sync.sync();
     const before = await localBalances(a);
     const count = (await a.transactions.list()).length;
     const { draft, message } = await read(a, ALINE);
@@ -455,14 +378,10 @@ describe('pasting a message', () => {
     expect(await a.transactions.list()).toHaveLength(count);
     expect(await localBalances(a)).toEqual(before);
     expect(await a.transactions.messageText([merged.id])).toBe(ALINE);
-    await a.sync.sync();
-    expect(a.sync.status.rejected).toBe(0);
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
   });
 
   it('keeps the text through Undo, and forgets it once the transaction stays deleted', async () => {
     const a = await device();
-    await a.sync.sync();
     const first = await read(a, NEW);
     const saved = await a.transactions.createFromMessage(first.draft, first.message);
     await a.transactions.restore(await a.transactions.remove(saved.id));
@@ -472,13 +391,6 @@ describe('pasting a message', () => {
     const second = await read(a, ALINE);
     await a.transactions.createFromMessage(second.draft, second.message);
     expect(await a.transactions.messageText([saved.id])).toBeNull();
-  });
-
-  it('upgrades a database made by the previous version', async () => {
-    const driver = nodeDriver();
-    await driver.exec(`${MIGRATIONS[0]} PRAGMA user_version = 1;`);
-    const store = createLocalStore(driver);
-    expect(await store.read('SELECT * FROM raw_messages')).toEqual([]);
   });
 
   it('tidies names written in capitals', () => {
@@ -503,7 +415,6 @@ describe('importing a statement', () => {
 
   it('adds rows once, skips what is recorded, and holds back possible repeats', async () => {
     const a = await device();
-    await a.sync.sync();
     await a.transactions.create({
       account_id: BK,
       kind: 'out',
@@ -527,14 +438,10 @@ describe('importing a statement', () => {
     const again = await a.transactions.checkRows(BK, rows);
     expect(again.map((r) => r.state)).toEqual(['recorded', 'recorded', 'recorded', 'recorded']);
     expect(await a.transactions.importRows(BK, again)).toHaveLength(0);
-
-    await a.sync.sync();
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
   });
 
   it("leaves today's balance alone when the payments are older than the account", async () => {
     const a = await device({ now: new Date('2026-11-20T09:00:00.000Z') });
-    await a.sync.sync();
     const acct = await a.accounts.create({ name: 'New bank', type: 'bank', currency: 'RWF', opening_balance: 50_000 });
     const rows = [
       row({ source_hash: hash(1) }),
@@ -542,9 +449,7 @@ describe('importing a statement', () => {
     ];
     await a.transactions.importRows(acct.id, await a.transactions.checkRows(acct.id, rows));
     expect((await a.accounts.get(acct.id))!.balance).toBe(50_000 - 7_700);
-    await a.sync.sync();
     expect((await a.accounts.get(acct.id))!.balance).toBe(50_000 - 7_700);
-    expect(await localBalances(a)).toEqual(await serverBalances(a.api));
   });
 
   it('remembers the columns and account for the same kind of file', async () => {
@@ -565,7 +470,6 @@ describe('recording received messages', () => {
 
   const ready = async () => {
     const d = await device();
-    await d.sync.sync();
     const receive = (text: string) =>
       recordReceived(d, { text, source: 'shortcut', receivedAt: new Date('2026-11-18T19:17:00Z') });
     return { ...d, receive };
@@ -632,7 +536,6 @@ describe('moving money between own accounts', () => {
 
   const ready = async () => {
     const d = await device();
-    await d.sync.sync();
     const before = { totals: await d.transactions.totals(), total: (await d.accounts.total()).amount };
     const receive = (text: string) =>
       recordReceived(d, { text, source: 'shortcut', receivedAt: new Date('2026-11-18T19:17:00Z') });
@@ -654,29 +557,6 @@ describe('moving money between own accounts', () => {
       expect((await d.accounts.get(BK))!.balance).toBe(1_240_000 - 2_020);
       expect((await d.accounts.total()).amount).toBe(d.before.total - 20);
     }
-  });
-
-  it('syncs as one transfer, and separating it syncs too', async () => {
-    const d = await ready();
-    await d.receive(outEn());
-    await d.sync.sync();
-    await d.receive(into());
-    await d.sync.sync();
-    expect(d.sync.status.rejected).toBe(0);
-    const other = await device();
-    await other.sync.sync();
-    const [item] = await other.transactions.list({ directions: ['transfer'], from: '2026-11-18' });
-    expect([item!.transfer!.from!.id, item!.transfer!.to!.id]).toEqual([BK, MOMO]);
-    expect(await localBalances(other)).toEqual(await serverBalances(d.api));
-
-    const balances = await localBalances(d);
-    await d.transactions.separateTransfer(item!.txn.transfer_group_id!);
-    await d.sync.sync();
-    await other.sync.sync();
-    expect(await other.transactions.list({ directions: ['transfer'], from: '2026-11-18' })).toEqual([]);
-    expect(await localBalances(d)).toEqual(balances);
-    expect(await localBalances(other)).toEqual(balances);
-    expect((await other.transactions.totals()).spending).toBe(d.before.totals.spending + 2_020);
   });
 
   it('shows both messages on the transfer', async () => {
@@ -746,48 +626,9 @@ describe('new accounts', () => {
   });
 });
 
-describe('conflicts', () => {
-  it('keeps the later edit (last write wins) and logs the losing copy', async () => {
-    const clockA = { now: new Date('2026-11-18T10:00:00Z') };
-    const clockB = { now: new Date('2026-11-18T10:00:00Z') };
-    const a = await device(clockA);
-    const b = await device(clockB);
-    await a.sync.sync();
-    await b.sync.sync();
-    const id = '0193a1b2-0000-7000-8000-000000000b02'; // SP Nyarutarama
-
-    clockB.now = new Date('2026-11-18T10:05:00Z');
-    await b.transactions.update(id, { note: 'Fuel, from B (later)' });
-    clockA.now = new Date('2026-11-18T10:01:00Z');
-    await a.transactions.update(id, { note: 'Fuel, from A (earlier)' });
-
-    await b.sync.sync();
-    await a.sync.sync(); // A's version is stale and its edit older: the server keeps B's.
-    expect((await a.transactions.get(id))?.txn.note).toBe('Fuel, from B (later)');
-    expect(await a.store.read('SELECT * FROM sync_conflicts')).toHaveLength(1);
-    expect(kezaOf(mock).transactions.find((t) => t.id === id)?.note).toBe('Fuel, from B (later)');
-  });
-
-  it('marks a change the server refuses, and keeps it for a retry', async () => {
-    const a = await device();
-    await a.sync.sync();
-    await a.transactions.create({ account_id: MOMO, kind: 'out', amount: 1_000, occurred_at: '2026-11-18T08:00:00Z' });
-    // The account was deleted on another phone in the meantime.
-    Object.assign(
-      kezaOf(mock).accounts.find((x) => x.id === MOMO)!,
-      { deleted_at: '2026-11-18T07:00:00Z' },
-    );
-    await a.sync.sync();
-    expect(a.sync.status).toMatchObject({ rejected: 1, unsynced: 0 });
-    await a.sync.retryRejected();
-    expect((await a.store.counts()).unsynced).toBe(1);
-  });
-});
-
 describe('activity filters and search', () => {
   it('filters by direction, account, status and search text', async () => {
     const a = await device();
-    await a.sync.sync();
     const names = async (f: Parameters<typeof a.transactions.list>[0]) =>
       (await a.transactions.list(f)).map((i) => i.txn.counterparty_text);
 
@@ -804,7 +645,6 @@ describe('activity filters and search', () => {
 
   it('totals the month: pending items and the transfer stay out', async () => {
     const a = await device();
-    await a.sync.sync();
     const t = await a.transactions.totals({ from: '2026-11-01', to: '2026-12-01' });
     expect(t).toEqual({ income: 650_000 + 30_000, spending: 22_000 + 14_000 + 5_000, count: 7 });
   });

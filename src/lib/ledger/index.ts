@@ -1,5 +1,5 @@
 /**
- * Ledger rules shared by the local repositories, the sync engine and the mock server (TRD §3, doc 05 §4):
+ * Ledger rules shared by the local repositories and the mock server (TRD §3, doc 05 §4):
  * - Balances: opening balance + confirmed rows. Transfer legs count; split parts don't (the parent does);
  *   pending (review) and deleted rows never count. The fee is paid from the account on `out` rows.
  * - Income and spending: confirmed, not a transfer leg, not a split parent (its parts count instead).
@@ -11,6 +11,7 @@ export interface LedgerRow {
   account_id: string;
   kind: 'in' | 'out';
   amount: number;
+  /** Null when there is no exchange rate for its currency. */
   amount_base?: number | null;
   fee?: number | null;
   status?: 'pending_review' | 'confirmed' | null;
@@ -58,7 +59,8 @@ export function totals(rows: readonly LedgerRow[]): Totals {
   let income = 0;
   let spending = 0;
   for (const t of rows) {
-    if (!countsInTotals(t)) continue;
+    // In a currency with no exchange rate: it can't be added to the others.
+    if (!countsInTotals(t) || t.amount_base === null) continue;
     const base = t.amount_base ?? t.amount;
     if (t.kind === 'in') income += base;
     else spending += base + (t.fee ?? 0);

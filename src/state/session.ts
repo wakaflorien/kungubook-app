@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { Session } from '../api';
-import { api, apiEvents, auth, cache, kv, pinLock, queryClient, tokenStore } from '../config/api';
-import { resetLocalData } from '../config/data';
+import { api, apiEvents, auth, cache, kv, pinLock, queryClient } from '../config/api';
+import { localStore } from '../config/data';
 import { initialStatus, type AppStatus } from '../lib/security/auto-lock';
 import { clearInbox } from '../features/capture/inbox';
 import { getJson, setJson } from '../lib/storage';
@@ -52,7 +52,8 @@ interface SessionState {
   setBiometrics(enabled: boolean): Promise<void>;
   lock(): void;
   unlock(): void;
-  signOut(): Promise<void>;
+  /** Deletes the ledger, its key and the PIN. This phone has the only copy, so it must only follow a clear yes. */
+  eraseBook(): Promise<void>;
 }
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
@@ -73,8 +74,7 @@ export const useSession = create<SessionState>()((set, get) => ({
       () => null,
       (e: unknown) => (e instanceof DatabaseProblemError ? e.problem : null),
     );
-    const [tokens, step, mode, profile, hasPin, biometrics] = await Promise.all([
-      tokenStore.load(),
+    const [step, mode, profile, hasPin, biometrics] = await Promise.all([
       kv.getItem(KEYS.step),
       kv.getItem(KEYS.mode),
       getJson<Profile>(kv, KEYS.profile),
@@ -86,7 +86,7 @@ export const useSession = create<SessionState>()((set, get) => ({
     const saved = (step === 'reminders' ? 'pin' : step) as OnboardingStep;
     set({
       databaseProblem,
-      status: initialStatus({ hasTokens: !!tokens, onboarded, hasPin }),
+      status: initialStatus({ started: !!step, onboarded, hasPin }),
       profile,
       step: !onboarded && ONBOARDING_STEPS.includes(saved) ? saved : 'profile',
       mode: mode === 'returning' ? 'returning' : 'new',
@@ -146,13 +146,13 @@ export const useSession = create<SessionState>()((set, get) => ({
     void registerDevice(api, kv).catch(() => undefined);
   },
 
-  async signOut() {
+  async eraseBook() {
     await auth.signOut();
     // First and alone: if the file can't be deleted, the PIN must stay on it.
     await cache.wipe();
     await Promise.all([pinLock.clear(), ...Object.values(KEYS).map((k) => kv.deleteItem(k))]);
-    // The database file is gone; the next read re-creates it and the next sign-in downloads everything again.
-    resetLocalData();
+    // The database file is gone; the next read makes a new one.
+    localStore.reset();
     clearInbox();
     queryClient.clear();
     set({
@@ -169,8 +169,6 @@ export const useSession = create<SessionState>()((set, get) => ({
 
 export const greetingName = (p: Profile | null) => (p ? firstName(p.name) : '');
 
-// The API refused the refresh token: sign out everywhere on this phone.
-apiEvents.onSignedOut = () => {
-  if (useSession.getState().status !== 'signedOut') void useSession.getState().signOut();
-};
+// When the API refuses the refresh token, the client forgets it and nothing else happens: the book on this phone is the
+// only copy, so a problem with the account must never close or delete it (docs/07, step 3).
 apiEvents.onUpgradeRequired = () => useSession.setState({ upgradeRequired: true });

@@ -7,12 +7,12 @@ import { Badge, Card, EmptyState, HeaderActions, ListRow, Screen } from '../../.
 /** Screen 31 · Accounts (US-04). */
 export default function AccountsScreen() {
   const router = useRouter();
-  const { data, refetch, isRefetching } = useAccounts();
+  const { data } = useAccounts();
   const accounts = data?.data ?? [];
-  const totalCount = accounts.filter((a) => a.include_in_total).length;
+  const totalCount = data?.total.counted ?? 0;
 
   return (
-    <Screen title="Accounts" refreshing={isRefetching} onRefresh={() => void refetch()}>
+    <Screen title="Accounts">
       <HeaderActions
         right={[{ sf: 'plus', icon: 'add', label: 'Add account', onPress: () => router.push('/accounts/new') }]}
       />
@@ -39,7 +39,7 @@ export default function AccountsScreen() {
                 note={
                   mismatch ? (
                     <Badge label="Check balance" tone="warn" icon="error" />
-                  ) : !a.include_in_total ? (
+                  ) : !a.include_in_total || a.balance_base === null ? (
                     <Badge label="Not in total" />
                   ) : undefined
                 }

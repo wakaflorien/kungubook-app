@@ -1,16 +1,15 @@
 import { useRouter } from 'expo-router';
 import { ActionSheetIOS, Alert, Platform, Pressable, View } from 'react-native';
-import { env } from '../../../../config/env';
 import { Balance, BalanceToggle } from '../../../../features/accounts/Balance';
+import { leftOutText } from '../../../../features/accounts/meta';
 import { useAccounts } from '../../../../features/accounts/useAccounts';
 import { ShortcutOffer } from '../../../../features/capture/ShortcutOffer';
 import { useCapture } from '../../../../features/capture/useCapture';
 import { useWaitingMessages } from '../../../../features/capture/useMessageInbox';
 import { ExpoGoBanner } from '../../../../features/security/ExpoGoBanner';
-import { SyncBanner } from '../../../../features/sync/SyncBanner';
 import { TransactionRow } from '../../../../features/transactions/TransactionRow';
 import { useTransactions } from '../../../../features/transactions/useTransactions';
-import { isQuietBook } from '../../../../lib/first-run/quiet-book';
+import type { AccountsTotal } from '../../../../db/repositories';
 import { formatMoney } from '../../../../lib/money';
 import { useBalances } from '../../../../state/balances';
 import { greetingName, useSession } from '../../../../state/session';
@@ -29,30 +28,40 @@ function longDate(now = new Date()) {
 
 /** Account menu (Settings arrives in M6): a native action sheet on iOS, a Material dialog on Android. */
 function useAccountMenu() {
-  const { profile, signOut } = useSession();
-  const message = isQuietBook(profile?.email)
-    ? 'This test book has no password, so signing out erases it for good.'
-    : `${profile?.email ?? 'You'} will need the password to sign in again. Data saved on this phone is removed.`;
-  const leave = () =>
-    void signOut().catch(() => Alert.alert("Couldn't sign out", 'Close KunguBook, open it again and retry.'));
+  const { profile, lock, eraseBook } = useSession();
+  const erase = () =>
+    Alert.alert(
+      'Erase this book?',
+      "This phone has the only copy. Every account and payment will be deleted, and this can't be undone.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Erase',
+          style: 'destructive',
+          onPress: () =>
+            void eraseBook().catch(() => Alert.alert("Couldn't erase it", 'Close KunguBook, open it again and retry.')),
+        },
+      ],
+    );
   return () => {
     if (Platform.OS === 'ios') {
       ActionSheetIOS.showActionSheetWithOptions(
         {
           title: profile?.name,
-          message,
-          options: ['Sign out', 'Cancel'],
-          destructiveButtonIndex: 0,
-          cancelButtonIndex: 1,
+          options: ['Lock now', 'Erase this book', 'Cancel'],
+          destructiveButtonIndex: 1,
+          cancelButtonIndex: 2,
         },
         (i) => {
-          if (i === 0) leave();
+          if (i === 0) lock();
+          if (i === 1) erase();
         },
       );
     } else {
-      Alert.alert('Sign out of KunguBook?', message, [
+      Alert.alert(profile?.name || 'Your book', undefined, [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Sign out', style: 'destructive', onPress: () => leave() },
+        { text: 'Erase this book', style: 'destructive', onPress: erase },
+        { text: 'Lock now', onPress: lock },
       ]);
     }
   };
@@ -62,23 +71,25 @@ function useAccountMenu() {
  * The total, hidden until the eye is tapped. The card opens Accounts, where each balance is listed.
  * The eye sits beside the card's button, not inside it, so screen readers reach both.
  */
-function HeroCard({ total, count, currency }: { total: number; count: number; currency: string }) {
+function HeroCard({ total }: { total: AccountsTotal }) {
   const t = useTheme();
   const router = useRouter();
   const shown = useBalances((s) => s.shown);
-  const from = count === 0 ? 'No accounts in the total' : `From ${count} ${count === 1 ? 'account' : 'accounts'}`;
+  const { amount, currency, counted } = total;
+  const from = counted === 0 ? 'No accounts in the total' : `From ${counted} ${counted === 1 ? 'account' : 'accounts'}`;
+  const leftOut = leftOutText(total.left_out);
   return (
     <View>
       <Card
         variant="hero"
-        accessibilityLabel={`Total balance, ${shown ? formatMoney(total, currency) : 'hidden'}. ${from}. Opens accounts`}
+        accessibilityLabel={`Total balance, ${shown ? formatMoney(amount, currency) : 'hidden'}. ${from}. ${leftOut ? `${leftOut}. ` : ''}Opens accounts`}
         onPress={() => router.push('/accounts')}
       >
         <Text variant="label" color="onNavy2" style={{ paddingRight: 44 }}>
           Total balance
         </Text>
         <View style={{ marginTop: t.space.s3 }}>
-          <Balance value={total} currency={currency} variant="hero" color="onNavy" />
+          <Balance value={amount} currency={currency} variant="hero" color="onNavy" />
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: t.space.s3 }}>
           <Text variant="sub" color="onNavy2" style={{ flexShrink: 1 }}>
@@ -86,6 +97,11 @@ function HeroCard({ total, count, currency }: { total: number; count: number; cu
           </Text>
           <Icon name="chevron_right" size={20} color="onNavy2" />
         </View>
+        {leftOut ? (
+          <Text variant="sub" color="onNavy2">
+            {leftOut}
+          </Text>
+        ) : null}
       </Card>
       <View style={{ position: 'absolute', top: t.space.s2, right: t.space.s2 }}>
         <BalanceToggle color="onNavy2" pressedColor="navy2" />
@@ -228,24 +244,21 @@ function HeroSkeleton() {
 export default function HomeScreen() {
   const t = useTheme();
   const router = useRouter();
-  const { data, isPending, isError, error, refetch, isRefetching } = useAccounts();
+  const { data, isPending, isError, refetch } = useAccounts();
 
   const profile = useSession((s) => s.profile);
   const name = greetingName(profile);
   const openAccountMenu = useAccountMenu();
 
   return (
-    <Screen title={name ? `Hi, ${name}` : 'Home'} refreshing={isRefetching} onRefresh={() => void refetch()}>
+    <Screen title={name ? `Hi, ${name}` : 'Home'}>
       <HeaderActions
-        left={[
-          { sf: 'person.crop.circle', icon: 'account_circle', label: 'Account and sign out', onPress: openAccountMenu },
-        ]}
+        left={[{ sf: 'person.crop.circle', icon: 'account_circle', label: 'Your book', onPress: openAccountMenu }]}
       />
       <Text variant="sub" color="ink2" style={{ marginBottom: -t.space.s4 }}>
         {greeting()} · {longDate()}
       </Text>
       <ExpoGoBanner />
-      <SyncBanner />
       <WaitingMessages />
       <ShortcutOffer />
       {isPending ? (
@@ -257,15 +270,13 @@ export default function HomeScreen() {
         <Card>
           <View style={{ gap: t.space.s3 }}>
             <View style={{ flexDirection: 'row', gap: t.space.s2, alignItems: 'center' }}>
-              <Icon name="cloud_off" color="danger" />
+              <Icon name="error" color="danger" />
               <Text variant="row" style={{ flex: 1 }}>
                 Couldn&apos;t load your balances
               </Text>
             </View>
             <Text variant="sub" color="ink2">
-              {env.appEnv === 'mock'
-                ? `Start the mock server with “pnpm mock”, then try again. (${error.message})`
-                : 'Check your connection and try again.'}
+              Nothing has been deleted. Try again, or close KunguBook and open it.
             </Text>
             <Button label="Try again" variant="secondary" size="sm" onPress={() => void refetch()} />
           </View>
@@ -273,11 +284,7 @@ export default function HomeScreen() {
       ) : data ? (
         <>
           {data.data.length ? (
-            <HeroCard
-              total={data.total.amount}
-              currency={data.total.currency}
-              count={data.data.filter((a) => a.include_in_total).length}
-            />
+            <HeroCard total={data.total} />
           ) : (
             <Card>
               <EmptyState
