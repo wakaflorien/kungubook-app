@@ -1,7 +1,6 @@
 import { Animated, View, useWindowDimensions } from 'react-native';
 import { cover } from '../../theme/cover';
 import { Logo, Text } from '../../ui';
-import { LabelPlate } from './LabelPlate';
 
 /** The K on the phone's own splash screen (`imageWidth` in app.config.ts): the opening starts from that picture. */
 const SPLASH_LOGO = 120;
@@ -12,7 +11,7 @@ export const SPINE = 12;
 export interface BookOpening {
   /** 0: the cover fills the screen, as the splash screen. 1: the whole book is in view. */
   pullBack: Animated.Value;
-  label: Animated.Value;
+  title: Animated.Value;
   /** From where the K rests on the book to the middle of the screen. */
   offset: { x: number; y: number };
   dark: boolean;
@@ -20,9 +19,9 @@ export interface BookOpening {
 
 const bookSize = (height: number) => ({
   width: Math.round(height * 0.76),
-  logo: Math.round(height * 0.27),
-  /** Middle of the K, from the top of the cover. */
-  middle: Math.round(height * 0.265),
+  logo: Math.round(height * 0.34),
+  /** Middle of the K, from the top of the cover: with the name under it, the pair sits just above the centre. */
+  middle: Math.round(height * 0.4),
 });
 
 /** Where the middle of the K sits on a book this tall. */
@@ -36,8 +35,8 @@ const STEPS = [0, 0.2, 0.4, 0.6, 0.8, 1];
 const zoom = (value: Animated.Value, from: number, to = 1) =>
   value.interpolate({ inputRange: STEPS, outputRange: STEPS.map((s) => from * (to / from) ** s) });
 
-/** The closed book: the K and an empty label on the cover, pages and back cover behind it. */
-export function Book({ height, name, opening }: { height: number; name: string; opening?: BookOpening }) {
+/** The closed book: the K and the app's name on the cover, pages and back cover behind it. */
+export function Book({ height, opening }: { height: number; opening?: BookOpening }) {
   const screen = useWindowDimensions();
   const { width, logo, middle } = bookSize(height);
   const shape = {
@@ -107,20 +106,16 @@ export function Book({ height, name, opening }: { height: number; name: string; 
       <Animated.View
         style={{
           position: 'absolute',
-          top: middle + logo / 2 + 10,
+          top: middle + logo / 2 + 14,
           left: SPINE,
-          right: EDGE * 2,
-          bottom: EDGE * 2 + 16,
-          paddingHorizontal: 14,
+          width: width - SPINE,
           alignItems: 'center',
-          justifyContent: 'space-between',
-          opacity: opening?.label ?? 1,
+          opacity: opening?.title ?? 1,
         }}
       >
-        <Text variant="title2" maxFontSizeMultiplier={1} accessible={false} style={{ color: cover.label }}>
+        <Text variant="title1" maxFontSizeMultiplier={1} style={{ color: cover.label }}>
           KunguBook
         </Text>
-        <LabelPlate name={name} on="book" />
       </Animated.View>
     </Animated.View>
   );

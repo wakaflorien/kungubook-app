@@ -11,7 +11,7 @@ import { useReduceMotion } from '../../platform/useReduceMotion';
 import { useTheme } from '../../theme';
 import { Banner, Button, Text } from '../../ui';
 
-/** Screen 20 · Welcome: one closed book with an empty label, and one thing to do. */
+/** Screen 20 · Welcome: one closed book, and one thing to do. */
 export default function Welcome() {
   const t = useTheme();
   const router = useRouter();
@@ -39,7 +39,7 @@ export default function Welcome() {
         {/* Above the words while it still fills the screen. */}
         <View style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', zIndex: 1 }}>
           <View ref={bookRef} collapsable={false} onLayout={onLayout}>
-            <Book height={bookHeight} name="" opening={playing ? book : undefined} />
+            <Book height={bookHeight} opening={playing ? book : undefined} />
           </View>
         </View>
         <Animated.View style={[{ gap: t.space.s3 }, playing && words]}>
@@ -90,7 +90,7 @@ function useOpening(playing: boolean, bookHeight: number, onDone: () => void) {
   const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
   const [motion] = useState(() => ({
     pullBack: new Animated.Value(0),
-    label: new Animated.Value(0),
+    title: new Animated.Value(0),
     words: new Animated.Value(0),
   }));
   const ready = spot !== null;
@@ -119,7 +119,7 @@ function useOpening(playing: boolean, bookHeight: number, onDone: () => void) {
       Animated.timing(value, { toValue: 1, ...m, easing: settle, useNativeDriver: true });
     const show = Animated.parallel([
       to(motion.pullBack, OPENING.pullBack),
-      to(motion.label, OPENING.label),
+      to(motion.title, OPENING.title),
       to(motion.words, OPENING.words),
     ]);
     running.current = show;
@@ -134,7 +134,7 @@ function useOpening(playing: boolean, bookHeight: number, onDone: () => void) {
     skip: () => running.current?.stop(),
     book: {
       pullBack: motion.pullBack,
-      label: motion.label,
+      title: motion.title,
       offset: spot ? { x: width / 2 - spot.x - k.x, y: height / 2 - spot.y - k.y } : { x: 0, y: 0 },
       dark: t.scheme === 'dark',
     },

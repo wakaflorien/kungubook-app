@@ -5,28 +5,27 @@ import { LogoTile, Text } from '../../ui';
 
 export interface LabelPlateProps {
   name: string;
-  /** Where it's stuck: on the small book, on the cover up close, or alone (then it carries the logo itself). */
-  on?: 'book' | 'cover';
+  /** Stuck on the cover, which has the logo already. Alone, the label carries it. */
+  onCover?: boolean;
 }
 
-/** The paper label on the book's cover: whose book it is. */
-export function LabelPlate({ name, on }: LabelPlateProps) {
+/** The paper label on the book's cover: whose book it is. Only for places where the name is known or being typed. */
+export function LabelPlate({ name, onCover }: LabelPlateProps) {
   const t = useTheme();
-  const small = on === 'book';
   return (
     <View
       accessible
-      accessibilityLabel={name ? `KunguBook. This book belongs to ${name}` : 'KunguBook. No name on the label yet'}
+      accessibilityLabel={name ? `KunguBook. This book belongs to ${name}` : 'KunguBook. Your name goes on this label'}
       style={{
-        width: on ? '100%' : 236,
+        width: onCover ? '100%' : 236,
         maxWidth: '100%',
-        paddingHorizontal: small ? t.space.s3 : 14,
-        paddingVertical: small ? 10 : t.space.s3,
-        borderRadius: small ? 4 : t.radius.sm,
+        paddingHorizontal: 14,
+        paddingVertical: t.space.s3,
+        borderRadius: t.radius.sm,
         backgroundColor: cover.label,
       }}
     >
-      {on ? null : (
+      {onCover ? null : (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space.s2, marginBottom: 10 }}>
           <LogoTile size={28} />
           <Text variant="title3" maxFontSizeMultiplier={1.6} style={{ color: cover.labelInk }}>
@@ -34,12 +33,12 @@ export function LabelPlate({ name, on }: LabelPlateProps) {
           </Text>
         </View>
       )}
-      <Text variant="sub" maxFontSizeMultiplier={small ? 1 : 1.6} style={{ color: cover.labelInk2 }}>
+      <Text variant="sub" maxFontSizeMultiplier={1.6} style={{ color: cover.labelInk2 }}>
         This book belongs to
       </Text>
       <View
         style={{
-          minHeight: small ? 26 : 34,
+          minHeight: 34,
           justifyContent: 'flex-end',
           borderBottomWidth: 1,
           borderBottomColor: cover.labelLine,
@@ -50,10 +49,10 @@ export function LabelPlate({ name, on }: LabelPlateProps) {
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.6}
-          maxFontSizeMultiplier={small ? 1 : 1.4}
-          style={{ paddingBottom: 4, color: cover.labelInk }}
+          maxFontSizeMultiplier={1.4}
+          style={{ paddingBottom: 4, color: name ? cover.labelInk : cover.labelInk2 }}
         >
-          {name || ' '}
+          {name || 'Your name'}
         </Text>
       </View>
     </View>
