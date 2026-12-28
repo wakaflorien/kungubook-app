@@ -2,7 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { useAccounts } from '../../../features/accounts/useAccounts';
+import { useAccounts, useGoneAccounts } from '../../../features/accounts/useAccounts';
 import { finishMessage } from '../../../features/capture/useMessageInbox';
 import {
   leaveCapture,
@@ -22,11 +22,11 @@ import {
   useUpdateTransfer,
 } from '../../../features/transactions/useTransactions';
 import { repos } from '../../../config/data';
-import type { Acct, Category, TransactionDraft, TransactionItem } from '../../../db/repositories';
+import type { Category, SavedAcct, TransactionDraft, TransactionItem } from '../../../db/repositories';
 import { itemTitle } from '../../../features/transactions/TransactionRow';
 import { authErrorMessage } from '../../../lib/auth/auth-service';
 import { formatMoney } from '../../../lib/money';
-import { matchAccount } from '../../../lib/parsers';
+import { isForRemoved, matchAccount } from '../../../lib/parsers';
 import { useTheme } from '../../../theme';
 import {
   Banner,
@@ -61,7 +61,11 @@ interface Initial {
   when: Date;
 }
 
-function initialFrom(kind: Kind, accounts: Acct[], source: TransactionItem | null, copy: boolean): Initial {
+/** The accounts a saved transaction is in: two for a transfer. */
+const accountsOf = (item: TransactionItem) =>
+  (item.transfer ? [item.transfer.from, item.transfer.to] : [item.account]).filter((a) => a !== null);
+
+function initialFrom(kind: Kind, accounts: SavedAcct[], source: TransactionItem | null, copy: boolean): Initial {
   const first = accounts[0]?.id ?? '';
   if (!source) {
     return {
@@ -79,12 +83,14 @@ function initialFrom(kind: Kind, accounts: Acct[], source: TransactionItem | nul
   }
   const t = source.txn;
   const cur = t.currency;
+  // A copy of something in a removed account goes to another account in the same currency, if there is one.
+  const from = accounts.find((a) => a.id === t.account_id) ?? accounts.find((a) => a.currency === cur);
   return {
     kind: source.transfer ? 'transfer' : t.kind,
     amount: textFromAmount(t.amount, cur),
     fee: t.fee ? textFromAmount(t.fee, cur) : '',
     received: source.transfer ? textFromAmount(source.transfer.in.amount, source.transfer.in.currency) : '',
-    accountId: source.transfer ? source.transfer.out.account_id : t.account_id,
+    accountId: from?.id ?? first,
     toAccountId: source.transfer ? source.transfer.in.account_id : '',
     payee: source.transfer ? '' : (t.counterparty_text ?? ''),
     categoryId: t.category_id ?? null,
@@ -95,8 +101,8 @@ function initialFrom(kind: Kind, accounts: Acct[], source: TransactionItem | nul
 }
 
 /** Screen 15: the form filled in from a message. The amount is left out when it's in another currency. */
-function initialFromMessage({ parsed }: ReadMessage, accounts: Acct[]): Initial {
-  const account = matchAccount(parsed, accounts) ?? accounts[0]!;
+function initialFromMessage({ parsed }: ReadMessage, accounts: SavedAcct[], matched: SavedAcct | null): Initial {
+  const account = matched ?? accounts[0]!;
   const same = account.currency === parsed.currency;
   return {
     kind: parsed.kind,
@@ -125,8 +131,14 @@ export default function QuickAdd() {
   const accounts = useAccounts();
   const router = useRouter();
 
-  const list = accounts.data?.data ?? [];
-  if (!accounts.data || (sourceId && source.isPending)) return <FlowScreen title="New transaction">{null}</FlowScreen>;
+  const gone = useGoneAccounts();
+  const inUse = accounts.data?.data ?? [];
+  // Something already in a removed account can still be edited there.
+  const removed =
+    params.edit && source.data ? accountsOf(source.data).filter((a) => !inUse.some((u) => u.id === a.id)) : [];
+  const list: SavedAcct[] = [...inUse, ...removed.map((a) => ({ ...a, name: `${a.name ?? 'Account'} (removed)` }))];
+  if (!accounts.data || (message && !gone.data) || (sourceId && source.isPending))
+    return <FlowScreen title="New transaction">{null}</FlowScreen>;
   if (!list.length) {
     return (
       <FlowScreen title="New transaction" onBack={() => router.back()} backIcon="close">
@@ -140,10 +152,15 @@ export default function QuickAdd() {
     );
   }
   const kind: Kind = params.kind === 'in' || params.kind === 'transfer' ? params.kind : 'out';
+  const matched =
+    message && !isForRemoved(message.parsed, inUse, gone.data ?? []) ? matchAccount(message.parsed, list) : null;
   return (
     <QuickAddForm
+      matched={!!matched}
       initial={
-        message ? initialFromMessage(message, list) : initialFrom(kind, list, source.data ?? null, !!params.copy)
+        message
+          ? initialFromMessage(message, list, matched)
+          : initialFrom(kind, list, source.data ?? null, !!params.copy)
       }
       message={message}
       accounts={list}
@@ -157,11 +174,14 @@ function QuickAddForm({
   accounts,
   editing,
   message,
+  matched,
 }: {
   initial: Initial;
   /** Set when the form was filled in from a message. */
   message: ReadMessage | null;
-  accounts: Acct[];
+  /** Whether the message says which account it's for. */
+  matched: boolean;
+  accounts: SavedAcct[];
   editing: TransactionItem | null;
 }) {
   const t = useTheme();
@@ -360,11 +380,7 @@ function QuickAddForm({
         value={from.id}
         options={options}
         onChange={(accountId) => set({ accountId })}
-        help={
-          message && !matchAccount(message.parsed, accounts)
-            ? "The message doesn't say which account. Check this one."
-            : undefined
-        }
+        help={message && !matched ? "The message doesn't say which account. Check this one." : undefined}
       />
       {f.kind === 'transfer' ? (
         <>

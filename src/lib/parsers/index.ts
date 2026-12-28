@@ -39,6 +39,27 @@ export interface MatchableAccount {
   archived?: boolean | null;
 }
 
+/**
+ * Whether a message is about an account the user removed, so it isn't taken for another one of the same provider.
+ * An account in use with the same last digits comes first: the same one may have been added again.
+ */
+export function isForRemoved(
+  parsed: ParsedTxn,
+  accounts: readonly MatchableAccount[],
+  gone: readonly MatchableAccount[],
+): boolean {
+  if (parsed.provider === 'other') return false;
+  const sameProvider = (list: readonly MatchableAccount[]) => list.filter((a) => a.provider === parsed.provider);
+  const digits = parsed.number_last;
+  if (digits) {
+    const has = (a: MatchableAccount) =>
+      !!a.number_last && (a.number_last.endsWith(digits) || digits.endsWith(a.number_last));
+    if (accounts.some(has)) return false;
+    if (sameProvider(gone).some(has)) return true;
+  }
+  return !sameProvider(accounts).length && !!sameProvider(gone).length;
+}
+
 const only = <T>(list: readonly T[]): T | null => (list.length === 1 ? (list[0] ?? null) : null);
 
 /**

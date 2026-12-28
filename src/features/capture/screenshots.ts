@@ -2,7 +2,7 @@ import { File } from 'expo-file-system';
 import { launchImageLibraryAsync } from 'expo-image-picker';
 import { textReader } from '../../../modules/text-reader';
 import type { Acct, MessageCapture, Repositories, TransactionDraft } from '../../db/repositories';
-import { matchAccount } from '../../lib/parsers';
+import { isForRemoved, matchAccount } from '../../lib/parsers';
 import { readScreenshots, type ScreenshotMessage } from '../../lib/screenshots';
 import { forget } from '../import/files';
 import { messageCapture, tidyName, type ReadMessage } from './useCapture';
@@ -43,11 +43,11 @@ const SURE = 0.9;
 
 /** Compares what was read with the saved transactions. */
 export async function checkScreenshots(repos: Repositories, found: readonly ReadMessage[]) {
-  const accounts = await repos.accounts.list();
+  const [accounts, gone] = await Promise.all([repos.accounts.list(), repos.accounts.gone()]);
   return Promise.all(
     found.map(async (read): Promise<ScreenshotPayment> => {
       const { parsed } = read;
-      const account = matchAccount(parsed, accounts);
+      const account = isForRemoved(parsed, accounts, gone) ? null : matchAccount(parsed, accounts);
       if (!account) return { read, account, state: 'check' };
       const draft: TransactionDraft = {
         account_id: account.id,

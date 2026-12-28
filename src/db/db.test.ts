@@ -739,6 +739,174 @@ describe('moving money between own accounts', () => {
   });
 });
 
+describe('removing an account', () => {
+  const AIRTEL = seed.accounts[1]!.id;
+  const CASH = seed.accounts[4]!.id;
+  const NOVEMBER = { from: '2026-11-01', to: '2026-12-01' };
+  const liveRows = (d: Awaited<ReturnType<typeof device>>) =>
+    d.store.read<Txn>('SELECT * FROM transactions WHERE deleted_at IS NULL ORDER BY id');
+  const without = (balances: Record<string, number>, id: string) =>
+    Object.fromEntries(Object.entries(balances).filter(([k]) => k !== id));
+
+  it('keeps its activities and the reports, and brings it back as it was', async () => {
+    const d = await device();
+    const [before, sums, rows] = [await localBalances(d), await d.transactions.totals(NOVEMBER), await liveRows(d)];
+
+    await d.accounts.archive(MOMO);
+    const after = await localBalances(d);
+    expect(after.byId).toEqual(without(before.byId, MOMO));
+    expect(after.total).toBe(before.total - before.byId[MOMO]!);
+    expect((await d.accounts.removed()).map((a) => a.id)).toEqual([MOMO]);
+    expect(await d.transactions.totals(NOVEMBER)).toEqual(sums);
+    expect(await liveRows(d)).toEqual(rows);
+    expect((await d.transactions.list({ accountIds: [MOMO] }))[0]!.account?.name).toBe('MTN MoMo');
+
+    await d.accounts.bringBack(MOMO);
+    expect(await localBalances(d)).toEqual(before);
+    expect(await d.accounts.removed()).toEqual([]);
+  });
+
+  it('deletes its activities but keeps transfers whole, so other balances and the reports stay right', async () => {
+    const d = await device();
+    const split = await d.transactions.create({
+      account_id: MOMO,
+      kind: 'out',
+      amount: 3_000,
+      occurred_at: '2026-11-18T08:00:00Z',
+    });
+    await d.transactions.split(split.id, [
+      { amount: 1_000, category_id: FOOD },
+      { amount: 2_000, category_id: seed.categoryId(5) },
+    ]);
+    const others = await d.transactions.totals({
+      ...NOVEMBER,
+      accountIds: seed.accounts.map((a) => a.id).filter((a) => a !== MOMO),
+    });
+    const [before, rows] = [await localBalances(d), await liveRows(d)];
+    const contents = await d.accounts.contents(MOMO);
+    expect(contents.shared).toBe(1);
+    expect(contents.activities).toBe((await d.transactions.list({ accountIds: [MOMO] })).length);
+
+    const deleted = (await d.accounts.remove(MOMO))!;
+    expect((await localBalances(d)).byId).toEqual(without(before.byId, MOMO));
+    expect(await d.accounts.get(MOMO)).toBeNull();
+    const left = await d.transactions.list({ accountIds: [MOMO] });
+    expect(left).toHaveLength(1);
+    expect([left[0]!.transfer!.from?.name, left[0]!.transfer!.to?.name]).toEqual(['BK Current', 'MTN MoMo']);
+    // The transfer still isn't spending, and the split's parts went with it.
+    const sums = await d.transactions.totals(NOVEMBER);
+    expect([sums.income, sums.spending]).toEqual([others.income, others.spending]);
+    expect(await d.accounts.remove(MOMO)).toBeNull();
+
+    await d.accounts.undoDelete(deleted);
+    expect(await localBalances(d)).toEqual(before);
+    const plain = (list: Txn[]) => list.map(({ version: _v, updated_at: _u, ...r }) => r);
+    expect(plain(await liveRows(d))).toEqual(plain(rows));
+  });
+
+  it('does not bring back activities that were deleted before the account', async () => {
+    const d = await device();
+    const t = await d.transactions.create({
+      account_id: CASH,
+      kind: 'out',
+      amount: 10,
+      occurred_at: '2026-11-18T08:00:00Z',
+    });
+    await d.transactions.remove(t.id);
+    await new Promise((r) => setTimeout(r, 5));
+    await d.accounts.undoDelete((await d.accounts.remove(CASH))!);
+    expect(await d.transactions.get(t.id)).toBeNull();
+  });
+
+  it('deletes a kept transfer once the other account is deleted too, and Undo restores both halves', async () => {
+    const d = await device();
+    await d.accounts.remove(MOMO);
+    const before = await localBalances(d);
+    const deleted = (await d.accounts.remove(BK))!;
+    expect(await d.transactions.list({ accountIds: [MOMO, BK] })).toEqual([]);
+    await d.accounts.undoDelete(deleted);
+    expect(await localBalances(d)).toEqual(before);
+    expect(
+      (await d.transactions.list({ accountIds: [BK], directions: ['transfer'] }))[0]!.transfer!.in.account_id,
+    ).toBe(MOMO);
+  });
+
+  it('works for the only account, and for one with nothing in it', async () => {
+    const d = open(nodeDriver());
+    const only = await d.accounts.create({ type: 'cash', name: 'Cash', currency: 'RWF', opening_balance: 500 });
+    expect(await d.accounts.contents(only.id)).toEqual({ activities: 0, shared: 0 });
+    await d.accounts.remove(only.id);
+    expect(await d.accounts.list()).toEqual([]);
+    expect(await d.accounts.total()).toMatchObject({ amount: 0, counted: 0 });
+  });
+
+  it('takes no new activities, but lets saved ones be edited', async () => {
+    const d = await device();
+    const occurred_at = '2026-11-18T08:00:00Z';
+    const mine = await d.transactions.create({ account_id: MOMO, kind: 'out', amount: 100, occurred_at });
+    const { group } = await d.transactions.createTransfer({
+      from_account_id: BK,
+      to_account_id: AIRTEL,
+      amount: 100,
+      occurred_at,
+    });
+    await d.accounts.archive(MOMO);
+    await d.accounts.remove(AIRTEL);
+    for (const account_id of [MOMO, AIRTEL]) {
+      await expect(d.transactions.create({ account_id, kind: 'out', amount: 1, occurred_at })).rejects.toThrow(
+        /Choose an account/,
+      );
+    }
+    await d.transactions.update(mine.id, { account_id: MOMO, amount: 200 });
+    const before = (await d.accounts.get(BK))!.balance;
+    await d.transactions.updateTransfer(group, {
+      from_account_id: BK,
+      to_account_id: AIRTEL,
+      amount: 150,
+      occurred_at,
+    });
+    expect((await d.accounts.get(BK))!.balance).toBe(before - 50);
+    // Separating it leaves only the half in the account that still exists.
+    await d.transactions.separateTransfer(group);
+    expect(await d.transactions.list({ accountIds: [AIRTEL] })).toEqual([]);
+    expect((await d.accounts.get(BK))!.balance).toBe(before - 50);
+  });
+
+  it('ignores its messages, and never puts them in another account', async () => {
+    const text =
+      'Cher/Chère MUTONI KEZA, votre compte ********5521 a été débité de RWF2,000. Réf : FTCM26353AAAAAA1 le 18-11-2026 21:16:16. Description de la transaction : EKASH P2P-NEW APP. Frais de transaction : RWF20. Frais de notification : RWF0. Solde disponible : RWF1,237,980. Pour toute demande d information, appelez BK : 250788143000';
+    const receive = (d: Awaited<ReturnType<typeof device>>) =>
+      recordReceived(d, { text, source: 'sms', receivedAt: new Date('2026-11-18T19:17:00Z') });
+    for (const how of ['archive', 'remove'] as const) {
+      const d = await device();
+      await d.accounts[how](BK);
+      // Another account at the same bank.
+      const other = await d.accounts.create({
+        type: 'bank',
+        name: 'BK Savings',
+        provider: 'bk',
+        number_last: '9999',
+        currency: 'RWF',
+      });
+      const rows = await liveRows(d);
+      expect((await receive(d)).result).toBe('ignored');
+      expect(await liveRows(d)).toEqual(rows);
+      expect((await d.accounts.get(other.id))!.balance).toBe(0);
+      // The same account, added again.
+      const again = await d.accounts.create({
+        type: 'bank',
+        name: 'BK',
+        provider: 'bk',
+        number_last: '5521',
+        currency: 'RWF',
+      });
+      const recorded = await receive(d);
+      expect(recorded.result).toBe('added');
+      expect((await d.accounts.get(again.id))!.balance).toBe(-2_020);
+    }
+  });
+});
+
 describe('new accounts', () => {
   it("opens an account on the user's day, not the UTC day", async () => {
     // 01:13 on 23 December in Kigali is still 22 December in UTC.

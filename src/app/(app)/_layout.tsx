@@ -38,6 +38,19 @@ export default function AppLayout() {
           contentStyle: { backgroundColor: t.colors.surface },
         }}
       />
+      <Stack.Screen
+        name="accounts/[id]/remove"
+        options={({ route }) => ({
+          headerShown: false,
+          presentation: 'formSheet',
+          // Tall enough for both choices, or for the few lines about deleting one that was removed before.
+          sheetAllowedDetents: [(route.params as { only?: string } | undefined)?.only ? 0.45 : 0.7, 0.94],
+          sheetInitialDetentIndex: 0,
+          sheetGrabberVisible: true,
+          sheetCornerRadius: t.radius.xl,
+          contentStyle: { backgroundColor: t.colors.surface },
+        })}
+      />
       <Stack.Screen name="transactions/new" options={{ presentation: 'modal', headerTransparent: false }} />
       <Stack.Screen name="capture/compare" options={{ presentation: 'modal', headerTransparent: false }} />
       <Stack.Screen name="transactions/[id]/split" options={{ presentation: 'modal', headerTransparent: false }} />

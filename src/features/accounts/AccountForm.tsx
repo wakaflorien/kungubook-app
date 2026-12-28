@@ -27,6 +27,8 @@ export interface AccountFormProps {
   initialType?: AccountType;
   baseCurrency?: string;
   onDone: (account: Acct) => void;
+  /** Shows "Remove account" under the form. */
+  onRemove?: () => void;
   onCancel: () => void;
 }
 
@@ -42,6 +44,7 @@ export function AccountForm({
   initialType = 'mobile_money',
   baseCurrency = 'RWF',
   onDone,
+  onRemove,
   onCancel,
 }: AccountFormProps) {
   const t = useTheme();
@@ -64,6 +67,8 @@ export function AccountForm({
 
   const accounts = useAccounts();
   const banks = (accounts.data?.data ?? []).filter((a) => a.type === 'bank' && a.id !== account?.id);
+  // The bank account it was linked to may have been removed.
+  const linkedBank = banks.some((b) => b.id === linked) ? linked : '';
   const create = useCreateAccount();
   const update = useUpdateAccount(account?.id ?? '');
   const saving = create.isPending || update.isPending;
@@ -96,7 +101,7 @@ export function AccountForm({
       currency,
       opening_balance: amount,
       include_in_total: includeInTotal,
-      linked_account_id: type === 'card' && linked ? linked : null,
+      linked_account_id: type === 'card' && linkedBank ? linkedBank : null,
     };
     setFailure(null);
     try {
@@ -160,7 +165,7 @@ export function AccountForm({
       {type === 'card' && banks.length ? (
         <Select
           label="Paid from"
-          value={linked}
+          value={linkedBank}
           options={[
             { value: '', label: 'Not linked' },
             ...banks.map((b) => ({ value: b.id ?? '', label: b.name ?? '' })),
@@ -206,6 +211,8 @@ export function AccountForm({
           accessibilityLabel="Include in total balance"
         />
       </View>
+
+      {onRemove ? <Button label="Remove account" variant="danger" block onPress={onRemove} /> : null}
     </FlowScreen>
   );
 }
