@@ -4,6 +4,7 @@ import { useAccounts } from '../../../../features/accounts/useAccounts';
 import { TransactionRow, dayLabel } from '../../../../features/transactions/TransactionRow';
 import {
   activeFilterCount,
+  filtersChanged,
   toQuery,
   useActivityFilters,
   useTransactionTotals,
@@ -50,7 +51,7 @@ export default function ActivityScreen() {
   const count = activeFilterCount(filters);
   const searching = !!filters.q.trim();
   const empty =
-    searching || count
+    searching || filtersChanged(filters)
       ? {
           icon: 'search_off',
           title: 'Nothing matches',
@@ -97,7 +98,7 @@ export default function ActivityScreen() {
         contentContainerStyle={{ gap: t.space.s2, paddingHorizontal: t.space.s4 }}
       >
         <Chip label="Filters" icon="tune" selected={count > 0} count={count || undefined} onPress={openFilters} />
-        <Chip label={PERIOD_LABEL[filters.period]} onPress={openFilters} />
+        <Chip label={PERIOD_LABEL[filters.period]} selected={filters.period !== 'all'} onPress={openFilters} />
         <Chip label={accountLabel} selected={filters.accountIds.length > 0} onPress={openFilters} />
         <Chip label={directionLabel} selected={filters.directions.length > 0} onPress={openFilters} />
         <Chip
